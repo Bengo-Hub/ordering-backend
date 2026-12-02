@@ -247,8 +247,22 @@ func New(
 							// routes below it stay signed in). The route signs in optionally.
 							isPublicPaymentOptions := r.Method == http.MethodGet &&
 								strings.HasSuffix(strings.TrimSuffix(path, "/"), "/payment-methods")
+							// Outlets, config, delivery zones and ratings are public to READ only. The
+							// substring match used to skip sign-in for writes too, including
+							// PUT /admin/outlets/{id}/booking-deposit: the route's own RequireAuth kept no
+							// claims, so the tenant guard could not see the caller and a manager of one
+							// tenant could change another tenant's outlet (audit 2026-12-02).
+							isRead := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+							isPublicRead := isRead && (strings.Contains(path, "/config") || strings.Contains(path, "/outlets") ||
+								strings.Contains(path, "/zones") || strings.Contains(path, "/ratings"))
+							// Nothing under /admin is public, whatever else its path contains.
+							isAdmin := strings.Contains(path, "/admin/") || strings.HasSuffix(path, "/admin")
+							if isAdmin {
+								authMiddleware.RequireAuth(next).ServeHTTP(w, r)
+								return
+							}
 							if strings.Contains(path, "/webhooks/") ||
-								strings.Contains(path, "/config") || strings.Contains(path, "/outlets") ||
+								isPublicRead ||
 								strings.Contains(path, "/promotions/banners") ||
 								strings.Contains(path, "/promotions/deals") ||
 								strings.Contains(path, "/promotions/top-sellers") ||
@@ -260,8 +274,6 @@ func New(
 								(r.Method == http.MethodPost && strings.HasSuffix(path, "/guest/account")) ||
 								isPublicGoogle ||
 								isPublicPaymentOptions ||
-								strings.Contains(path, "/zones") ||
-								strings.Contains(path, "/ratings") ||
 								// Service-to-service routes carry no user JWT; they are guarded by the
 								// internal service key on the route itself (OrderHandler /s2s/orders).
 								strings.Contains(path, "/s2s/") ||
@@ -282,7 +294,9 @@ func New(
 				// reaching /{B}/admin would pass role checks. Platform owners may cross tenants.
 				tenant.Use(func(next http.Handler) http.Handler {
 					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && !claims.IsPlatformOwner && !claims.IsSuperuser() {
+						// Superuser is a role inside one tenant, so it does not cross tenants; only a
+						// platform owner may.
+						if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && !claims.IsPlatformOwner {
 							urlSlug := chi.URLParam(r, "tenant")
 							if _, isUUID := uuid.Parse(urlSlug); isUUID != nil && urlSlug != "" {
 								if cs := claims.GetTenantSlug(); cs != "" && !strings.EqualFold(cs, urlSlug) {
