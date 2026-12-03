@@ -3,6 +3,8 @@ package paymentshandler
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -105,6 +107,10 @@ type PaymentGatewayResponse struct {
 	// account reference, pochi) so the checkout can show "Pay KES X to Till 123456, then enter the
 	// code".
 	Instructions map[string]string `json:"instructions,omitempty"`
+	// Placement is set on the manual M-Pesa option only, from the tenant's payment ladder:
+	// "standalone" shows it as a checkout option, "ladder" offers it only after an online payment
+	// failed or timed out.
+	Placement string `json:"placement,omitempty"`
 }
 
 // WalletSummaryResponse is the checkout wallet summary; nil when the request is a guest or
@@ -120,6 +126,9 @@ type PaymentMethodsAggregateResponse struct {
 	Gateways     []PaymentGatewayResponse `json:"gateways"`
 	Wallet       *WalletSummaryResponse   `json:"wallet"`
 	SavedMethods []PaymentMethodResponse  `json:"saved_methods"`
+	// PaymentOptions is treasury's payment ladder for the checkout (context ordering); nil when
+	// treasury has never answered for this tenant, and the checkout keeps its default order.
+	PaymentOptions *treasury.PaymentOptions `json:"payment_options"`
 }
 
 // gatewayDisplay maps a treasury gateway type key to its checkout presentation metadata
@@ -288,13 +297,33 @@ func (h *PaymentMethodHandler) ListPaymentMethods(w http.ResponseWriter, r *http
 
 	applyCheckoutPolicy(&resp, r.URL.Query().Get("fulfillment_type"))
 
+	// The tenant's payment ladder (online gateways first, then fallbacks). A treasury hiccup serves
+	// the last answer for the tenant; with none the checkout keeps its default order.
+	if h.treasury != nil {
+		opts, optErr := h.treasury.GetPaymentOptions(ctx, tenantID, "ordering")
+		if optErr != nil {
+			if last, ok := lastGoodPaymentOptions.Load(tenantID); ok {
+				opts = last.(*treasury.PaymentOptions)
+			}
+			h.log.Warn("failed to get payment options", zap.Error(optErr), zap.String("tenant_id", tenantID.String()), zap.Bool("served_last", opts != nil))
+		} else {
+			lastGoodPaymentOptions.Store(tenantID, opts)
+		}
+		resp.PaymentOptions = opts
+	}
+
 	// Manual M-Pesa: offered when the outlet has its own Till/Paybill/Pochi configured in POS and
 	// has not switched it off. The customer pays from their phone and keys the code in; the
-	// outlet verifies it before handing the order over.
+	// outlet verifies it before handing the order over. While an online gateway is live the ladder
+	// decides whether it is a checkout option or a fallback after a failed online payment.
 	if h.pos != nil {
 		if outletID, perr := uuid.Parse(r.URL.Query().Get("outlet_id")); perr == nil {
 			if d := h.pos.OutletPaymentDetails(ctx, tenantID, outletID); d != nil && d.ManualMpesaOnline {
-				resp.Gateways = append(resp.Gateways, manualMpesaGateway(d))
+				if placement := manualMpesaPlacement(resp.PaymentOptions); placement != "" {
+					gw := manualMpesaGateway(d)
+					gw.Placement = placement
+					resp.Gateways = append(resp.Gateways, gw)
+				}
 			}
 		}
 	}
@@ -531,6 +560,23 @@ func applyCheckoutPolicy(resp *PaymentMethodsAggregateResponse, fulfillmentType 
 			resp.Gateways[i].Description = "Pay the rider in cash or M-Pesa when your order arrives."
 		}
 	}
+}
+
+// lastGoodPaymentOptions holds the last treasury ladder per tenant, served while treasury is
+// unreachable. Bounded by the number of tenants, so it needs no eviction.
+var lastGoodPaymentOptions sync.Map
+
+// manualMpesaPlacement says where the manual M-Pesa option goes: "standalone" (no online gateway,
+// the tenant allows it, or the ladder is unknown), "ladder" (only after an online payment failed
+// or timed out) or "" (an online gateway is live and the tenant left the code out of its ladder).
+func manualMpesaPlacement(opts *treasury.PaymentOptions) string {
+	if opts == nil || opts.Source == "unknown" || len(opts.Primary) == 0 || slices.Contains(opts.Standalone, "mpesa_manual") {
+		return "standalone"
+	}
+	if slices.Contains(opts.Ladder, "mpesa_manual") {
+		return "ladder"
+	}
+	return ""
 }
 
 // manualMpesaGateway builds the manual M-Pesa option from the outlet's own collection numbers.

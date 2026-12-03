@@ -3,6 +3,7 @@ package treasury
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -413,6 +414,48 @@ func (c *Client) ListEnabledGateways(ctx context.Context, tenantID uuid.UUID) ([
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 	return result.Gateways, nil
+}
+
+// PaymentOptions is treasury's resolved payment ladder for one context
+// (GET /api/v1/pay/{tenant}/payment-options). Primary holds the live online gateways in the
+// tenant's order (paystack, payhero, mpesa for Daraja). Ladder holds the fallback steps offered
+// after an online attempt fails or is slow (payhero_offline, mpesa_manual) and is empty when
+// Primary is. Standalone lists the steps a checkout may show on their own.
+type PaymentOptions struct {
+	Context        string   `json:"context"`
+	Primary        []string `json:"primary"`
+	Ladder         []string `json:"ladder"`
+	Standalone     []string `json:"standalone"`
+	PayHeroMethods []string `json:"payhero_methods,omitempty"`
+	Version        string   `json:"version,omitempty"`
+	Source         string   `json:"source,omitempty"`
+}
+
+// GetPaymentOptions returns the tenant's payment ladder for paymentContext (ordering for the
+// checkout) from treasury's public endpoint, like ListEnabledGateways.
+func (c *Client) GetPaymentOptions(ctx context.Context, tenantID uuid.UUID, paymentContext string) (*PaymentOptions, error) {
+	path := fmt.Sprintf("/api/v1/pay/%s/payment-options?context=%s", tenantID.String(), url.QueryEscape(paymentContext))
+	resp, err := c.serviceClient.Get(ctx, path, c.headers(""))
+	if err != nil {
+		return nil, fmt.Errorf("execute request: %w", err)
+	}
+	if !resp.IsSuccess() {
+		return nil, c.parseError(resp)
+	}
+	var result PaymentOptions
+	if err := resp.DecodeJSON(&result); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	if result.Primary == nil {
+		result.Primary = []string{}
+	}
+	if result.Ladder == nil {
+		result.Ladder = []string{}
+	}
+	if result.Standalone == nil {
+		result.Standalone = []string{}
+	}
+	return &result, nil
 }
 
 // InitiateIntentPaymentResponse mirrors the body returned by treasury-api's public

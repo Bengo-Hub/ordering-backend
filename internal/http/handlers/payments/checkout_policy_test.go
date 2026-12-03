@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/bengobox/ordering-backend/internal/platform/posdiscounts"
+	"github.com/bengobox/ordering-backend/internal/platform/treasury"
 )
 
 func TestApplyCheckoutPolicyWordsCashOption(t *testing.T) {
@@ -28,5 +29,29 @@ func TestManualMpesaGatewayInstructions(t *testing.T) {
 	}
 	if _, ok := gw.Instructions["till"]; ok {
 		t.Fatal("no till configured, none expected")
+	}
+}
+
+// The manual M-Pesa option follows the tenant's payment ladder: a checkout option with no online
+// gateway (or when the tenant allows it), otherwise a fallback after a failed online payment.
+func TestManualMpesaPlacementFollowsLadder(t *testing.T) {
+	cases := []struct {
+		name string
+		opts *treasury.PaymentOptions
+		want string
+	}{
+		{"no answer keeps it standalone", nil, "standalone"},
+		{"unknown keeps it standalone", &treasury.PaymentOptions{Source: "unknown"}, "standalone"},
+		{"no online gateway", &treasury.PaymentOptions{Primary: []string{}, Standalone: []string{"mpesa_manual"}}, "standalone"},
+		{"PayHero live", &treasury.PaymentOptions{Primary: []string{"payhero"}, Ladder: []string{"payhero_offline", "mpesa_manual"}}, "ladder"},
+		{"tenant allows standalone", &treasury.PaymentOptions{Primary: []string{"payhero"}, Ladder: []string{"mpesa_manual"}, Standalone: []string{"mpesa_manual"}}, "standalone"},
+		{"tenant left it out", &treasury.PaymentOptions{Primary: []string{"paystack"}, Ladder: []string{}}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := manualMpesaPlacement(tc.opts); got != tc.want {
+				t.Fatalf("placement = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
