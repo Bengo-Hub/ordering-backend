@@ -66,6 +66,13 @@ type Service struct {
 	logger      *zap.Logger
 	frontendURL string       // where the callback sends the browser; {tenant} becomes the slug
 	keys        *KeyProvider // resolves AES keys (DB-first) for token encryption at rest
+	sso         *SSOLink     // fills SSO's review link when a location is connected; nil skips
+}
+
+// WithSSO makes a connected location also fill the tenant's review link in SSO.
+func (s *Service) WithSSO(l *SSOLink) *Service {
+	s.sso = l
+	return s
 }
 
 // NewService constructs the GBP service. It never fails: when OAuth env is unset the
@@ -392,6 +399,9 @@ func (s *Service) storeLocationReviewURL(ctx context.Context, tenantID uuid.UUID
 	if err := saveReviewURL(ctx, s.client, tenantID, reviewURL, reviewURLFromGoogle); err != nil {
 		s.logger.Warn("failed to save google review link", zap.Error(err))
 	}
+	// The same link fills SSO's, so Vera and every other app ask for reviews too (owner,
+	// 7 December 2026). auth-api keeps a link a person pasted there.
+	s.sso.Push(ctx, tenantID, reviewURL)
 }
 
 // GetReviews returns one page of the chosen location's reviews.

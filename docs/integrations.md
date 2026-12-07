@@ -563,6 +563,13 @@ Best-selling order still comes from pos-api sales (`/s2s` reports) and is ranked
 **Purpose**: Ask customers for a Google review after an order, and let the business read and
 answer its Google reviews from the staff dashboard (`/{tenant}/dashboard/staff/integrations`).
 
+**One review link with SSO (7 December 2026)**: the tenant's link also lives in SSO (auth-api tenant
+metadata `google_review_url`), which the Vera chat widget and Hadia read. Connecting a Business
+Profile location sends its link there too (`PUT {AUTH_SERVICE_URL}/api/v1/s2s/{slug}/google-review`,
+`INTERNAL_SERVICE_KEY`, three tries with backoff and jitter); auth-api keeps a link a person pasted
+in SSO. When ordering has no link of its own, the order pages and order events use SSO's
+(`googlebusiness.ResolveReviewURL`, through the shared tenant cache).
+
 **Review link (works without Google approval)**: the business pastes the review link from its
 Business Profile ("Ask for reviews") or its Place ID. `PUT /{tenant}/admin/integrations/google/review-link`
 with `{"value": "..."}` stores it in the tenant service-config key `google_review_url`. A Place ID

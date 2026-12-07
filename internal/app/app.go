@@ -241,7 +241,10 @@ func New(ctx context.Context) (*App, error) {
 	configHandler := confighandler.New(log, ormClient, tenantCache, cfg.Auth.ServiceURL)
 
 	// Admin service config handler for platform/tenant-level configuration CRUD.
-	serviceConfigHandler := confighandler.NewServiceConfigHandler(ormClient, log)
+	// The tenant's Google review link in SSO: filled when a location is connected, and shown
+	// when ordering has no link of its own (owner, 7 December 2026).
+	ssoReviewLink := googlebusiness.NewSSOLink(ormClient, tenantCache, cfg.Auth.ServiceURL, cfg.Auth.AuthServiceAPIKey, log)
+	serviceConfigHandler := confighandler.NewServiceConfigHandler(ormClient, log).WithSSOReviewLink(ssoReviewLink)
 
 	// Read-only use-case configuration handler (tenant + per-outlet use_case).
 	useCaseHandler := confighandler.NewUseCaseHandler(ormClient, log)
@@ -257,7 +260,7 @@ func New(ctx context.Context) (*App, error) {
 	// The same instance backs token encryption-at-rest and the platform encryption-key
 	// endpoints so a key rotation invalidates a single cache.
 	encryptionKeyProvider := googlebusiness.NewKeyProvider(ormClient)
-	googleBusinessSvc := googlebusiness.NewService(ormClient, googleOAuthCfg, cfg.Google.FrontendIntegrationsURL, log, encryptionKeyProvider)
+	googleBusinessSvc := googlebusiness.NewService(ormClient, googleOAuthCfg, cfg.Google.FrontendIntegrationsURL, log, encryptionKeyProvider).WithSSO(ssoReviewLink)
 	googleBusinessHandler := googlebusinesshandler.NewHandler(log, googleBusinessSvc)
 
 	// Platform-owner credential-encryption key management (GET/PUT /admin/encryption-key).
@@ -370,7 +373,7 @@ func New(ctx context.Context) (*App, error) {
 	// The order-completed and order-delivered events carry the tenant's Google review
 	// link so the customer message can offer "Review us on Google".
 	orderSvc.SetReviewURLLookup(func(ctx context.Context, tenantID uuid.UUID) string {
-		return googlebusiness.LookupReviewURL(ctx, ormClient, tenantID)
+		return googlebusiness.ResolveReviewURL(ctx, ormClient, ssoReviewLink, tenantID)
 	})
 	if crmClient.Enabled() {
 		log.Info("app: marketflow CRM client enabled", zap.String("url", cfg.Marketflow.ServiceURL))

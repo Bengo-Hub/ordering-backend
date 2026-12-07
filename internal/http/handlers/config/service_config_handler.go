@@ -19,6 +19,13 @@ import (
 type ServiceConfigHandler struct {
 	client *ent.Client
 	logger *zap.Logger
+	sso    *googlebusiness.SSOLink // SSO's review link, used when the tenant has none here
+}
+
+// WithSSOReviewLink makes the public review-url lookup fall back to SSO's link.
+func (h *ServiceConfigHandler) WithSSOReviewLink(l *googlebusiness.SSOLink) *ServiceConfigHandler {
+	h.sso = l
+	return h
 }
 
 // NewServiceConfigHandler creates a new ServiceConfigHandler.
@@ -293,7 +300,7 @@ func (h *ServiceConfigHandler) GetGoogleReviewURL(w http.ResponseWriter, r *http
 	// The tenant comes from the URL (TenantV2, with the JIT sync backfilling the UUID
 	// for guests who only have the slug).
 	if tenantID, err := uuid.Parse(httpware.GetTenantID(r.Context())); err == nil {
-		resp.ReviewURL = googlebusiness.LookupReviewURL(r.Context(), h.client, tenantID)
+		resp.ReviewURL = googlebusiness.ResolveReviewURL(r.Context(), h.client, h.sso, tenantID)
 	}
 	handlers.RespondJSON(w, http.StatusOK, resp)
 }
