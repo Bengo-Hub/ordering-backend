@@ -579,6 +579,14 @@ through ordering, which keeps the Google tokens. Shared `INTERNAL_SERVICE_KEY` a
 | `GET /api/v1/s2s/{tenant}/google/status` | `{configured, connected, status, place_id, location_id, location_name, review_url}` |
 | `GET /api/v1/s2s/{tenant}/google/reviews?since=<RFC3339>&page_token=` | `{reviews:[{id, stars, text, author_name, create_time, update_time, reply:{comment, update_time} or null}], next_page_token, total, average_rating}`, newest change first; paging stops once `since` is passed |
 | `PUT /api/v1/s2s/{tenant}/google/reviews/{reviewId}/reply` `{comment}` | `{status:"replied"}` |
+| `GET /api/v1/s2s/{tenant}/google/location` | Business Information `Location`: `name, title, profile.description, regularHours.periods[{openDay, openTime{hours,minutes}, closeDay, closeTime}], phoneNumbers{primaryPhone, additionalPhones}, websiteUri, metadata{placeId, mapsUri, newReviewUri}` |
+| `PATCH /api/v1/s2s/{tenant}/google/location` `{description?, regular_hours?, primary_phone?, website_uri?}` | the updated `Location`. Only these fields; ordering builds the `updateMask`, and keeps the profile's other phone numbers (Google needs the whole `phoneNumbers` object) |
+| `POST /api/v1/s2s/{tenant}/google/posts` `{topic_type, summary, media_url, cta{action_type, url}, offer{coupon, redeem_url, terms}, event{title, start, end}}` | 201 with Google's `LocalPost` (`name, topicType, summary, searchUrl, state, createTime, ...`). Topic types STANDARD, OFFER and EVENT; Google allows no product posts through the API; start and end are dates or RFC 3339 times |
+| `GET /api/v1/s2s/{tenant}/google/posts?page_token=` | `{localPosts:[LocalPost], nextPageToken}` |
+| `DELETE /api/v1/s2s/{tenant}/google/posts/{postId}` | `{status:"deleted"}` |
+| `POST /api/v1/s2s/{tenant}/google/photos` `{source_url, category, description}` | 201 with Google's `MediaItem`. The category defaults to ADDITIONAL; Google needs photos of at least 250 px on the short side and 10 KB |
+| `GET /api/v1/s2s/{tenant}/google/performance?from=&to=&metrics=` | `{from, to, metrics:{METRIC:[{date, value}]}}`. The range defaults to the last 28 days, at most 180; the default metrics are impressions by maps and search on desktop and mobile, calls, direction requests and website clicks |
+| `GET /api/v1/s2s/{tenant}/google/keywords?from=&to=&page_token=` | `{keywords:[{keyword, value, below_threshold}], next_page_token}`, the monthly search terms. `below_threshold` means Google only says the count is under `value` |
 
 Errors are `{code, error}`:
 - 400 `invalid_request`.

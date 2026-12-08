@@ -68,6 +68,7 @@ func (h *Handler) RegisterS2S(r chi.Router) {
 	r.Get("/status", h.s2sStatus)
 	r.Get("/reviews", h.s2sReviews)
 	r.Put("/reviews/{reviewId}/reply", h.s2sReply)
+	h.registerPresenceS2S(r)
 }
 
 func s2sJSON(w http.ResponseWriter, status int, body any) {
