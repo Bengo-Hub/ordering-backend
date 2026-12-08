@@ -79,6 +79,7 @@ func New(
 	marketplaceHandler *marketplacehandler.Handler,
 	tenantExport http.Handler,
 	crmLinks http.Handler,
+	googleS2S http.Handler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -131,6 +132,11 @@ func New(
 	// A static prefix, so it wins over the /api/v1/{tenant} routes.
 	if crmLinks != nil {
 		r.Get("/api/v1/s2s/{tenant}/crm-links/{contactID}", crmLinks.ServeHTTP)
+	}
+	// The Business Profile for MarketFlow (status, reviews, replies); already behind the
+	// service key. Ordering keeps the Google tokens.
+	if googleS2S != nil {
+		r.Mount("/api/v1/s2s/{tenant}/google", googleS2S)
 	}
 	r.Get("/v1/docs/*", handlers.SwaggerUI)
 

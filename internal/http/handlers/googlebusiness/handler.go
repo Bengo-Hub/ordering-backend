@@ -438,6 +438,8 @@ func (h *Handler) respondServiceErr(w http.ResponseWriter, err error, fallback s
 	switch {
 	case errors.Is(err, googlebusiness.ErrNotConfigured):
 		handlers.RespondError(w, http.StatusServiceUnavailable, "Google integration not configured")
+	case googlebusiness.IsNotApproved(err):
+		handlers.RespondError(w, http.StatusServiceUnavailable, "Google has not approved Business Profile access yet. The review link still works.")
 	case errors.Is(err, googlebusiness.ErrNotConnected):
 		handlers.RespondError(w, http.StatusConflict, "Connect your Google Business Profile first")
 	case errors.Is(err, googlebusiness.ErrNoLocation):

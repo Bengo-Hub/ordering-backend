@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/schema"
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/zap"
@@ -104,6 +105,18 @@ func tenantExportHandler(db *sql.DB, internalKey string) http.Handler {
 		return nil
 	}
 	return tenantexport.Handler(db, tenantexport.Options{Service: "ordering", InternalKey: internalKey})
+}
+
+// googleS2SRouter is the Business Profile for other services behind the shared service key; nil
+// without a key, so it is never reachable unauthenticated.
+func googleS2SRouter(h *googlebusinesshandler.Handler, internalKey string) http.Handler {
+	if internalKey == "" || h == nil {
+		return nil
+	}
+	r := chi.NewRouter()
+	r.Use(httpware.RequireServiceKey(internalKey))
+	h.RegisterS2S(r)
+	return r
 }
 
 func New(ctx context.Context) (*App, error) {
@@ -626,7 +639,9 @@ func New(ctx context.Context) (*App, error) {
 		// marketflow's erasure check: does ordering still link this CRM contact? Shared service key;
 		// an empty key refuses every call.
 		httpware.RequireServiceKey(cfg.Auth.AuthServiceAPIKey)(
-			http.HandlerFunc(orderinghandler.NewCRMLinksHandler(orderinghandler.NewEntCRMLinkStore(ormClient), log).Referenced)))
+			http.HandlerFunc(orderinghandler.NewCRMLinksHandler(orderinghandler.NewEntCRMLinkStore(ormClient), log).Referenced)),
+		// MarketFlow reads the Business Profile through ordering (status, reviews, replies).
+		googleS2SRouter(googleBusinessHandler, cfg.Auth.AuthServiceAPIKey))
 
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.HTTP.Host, cfg.HTTP.Port),

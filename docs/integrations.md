@@ -570,6 +570,26 @@ Profile location sends its link there too (`PUT {AUTH_SERVICE_URL}/api/v1/s2s/{s
 in SSO. When ordering has no link of its own, the order pages and order events use SSO's
 (`googlebusiness.ResolveReviewURL`, through the shared tenant cache).
 
+**Business Profile for other services (8 December 2026)**: MarketFlow reads the connected profile
+through ordering, which keeps the Google tokens. Shared `INTERNAL_SERVICE_KEY` as `X-API-Key`;
+`{tenant}` is the slug or id.
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/s2s/{tenant}/google/status` | `{configured, connected, status, place_id, location_id, location_name, review_url}` |
+| `GET /api/v1/s2s/{tenant}/google/reviews?since=<RFC3339>&page_token=` | `{reviews:[{id, stars, text, author_name, create_time, update_time, reply:{comment, update_time} or null}], next_page_token, total, average_rating}`, newest change first; paging stops once `since` is passed |
+| `PUT /api/v1/s2s/{tenant}/google/reviews/{reviewId}/reply` `{comment}` | `{status:"replied"}` |
+
+Errors are `{code, error}`:
+- 400 `invalid_request`.
+- 404 `tenant_not_found`.
+- 409 `not_connected`, `no_location` or `reconnect`, each with `status`.
+- 503 `not_configured`.
+- 503 `gbp_not_approved`: the Cloud project has no Business Profile API access yet (quota 0 or API disabled). Do not retry it.
+- 502 `google_error`, after ordering's own three tries with backoff and jitter on 429 and 5xx.
+
+The staff page shows the not-approved case as a plain message too.
+
 **Review link (works without Google approval)**: the business pastes the review link from its
 Business Profile ("Ask for reviews") or its Place ID. `PUT /{tenant}/admin/integrations/google/review-link`
 with `{"value": "..."}` stores it in the tenant service-config key `google_review_url`. A Place ID

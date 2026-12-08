@@ -3,7 +3,9 @@ package googlebusiness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,8 +75,70 @@ type Review struct {
 	} `json:"reviewReply,omitempty"`
 }
 
-// doJSON issues an authenticated request and decodes a JSON body into out.
+// APIError is a refusal from a Google API, kept typed so callers can tell "Google has not
+// approved Business Profile access for this project yet" (quota 0, never worth retrying) from a
+// busy or failing API (retried here) and from anything else.
+type APIError struct {
+	StatusCode int
+	Status     string // Google's status word, e.g. PERMISSION_DENIED, RESOURCE_EXHAUSTED
+	Message    string
+}
+
+func (e *APIError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("google api %d: %s", e.StatusCode, e.Message)
+	}
+	return fmt.Sprintf("google api returned status %d", e.StatusCode)
+}
+
+// IsNotApproved reports Google refusing because the Cloud project has no Business Profile API
+// access yet: the API is not enabled, or its quota is 0 until Google approves the access request.
+func IsNotApproved(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	m := strings.ToLower(ae.Message)
+	switch {
+	case ae.StatusCode == http.StatusForbidden && (ae.Status == "SERVICE_DISABLED" ||
+		strings.Contains(m, "has not been used") || strings.Contains(m, "is disabled")):
+		return true
+	case ae.StatusCode == http.StatusTooManyRequests && strings.Contains(m, "quota") &&
+		(strings.Contains(m, "limit: 0") || strings.Contains(m, "limit '0'") || strings.Contains(m, "of 0")):
+		return true
+	}
+	return false
+}
+
+// retryable is a busy (429, not the approval case) or failing (5xx) Google answer, or no answer.
+func retryable(err error) bool {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return !IsNotApproved(err) && (ae.StatusCode == http.StatusTooManyRequests || ae.StatusCode >= 500)
+	}
+	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// doJSON issues an authenticated request and decodes a JSON body into out. A busy or failing
+// answer is tried up to three times with growing waits and jitter; anything else returns at once.
 func (c *Client) doJSON(ctx context.Context, method, urlStr string, body any, out any) error {
+	var err error
+	for attempt := 1; attempt <= 3; attempt++ {
+		err = c.doOnce(ctx, method, urlStr, body, out)
+		if err == nil || !retryable(err) || attempt == 3 {
+			return err
+		}
+		wait := time.Duration(attempt*attempt) * 400 * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait + time.Duration(rand.Int64N(int64(wait/2)+1))):
+		}
+	}
+	return err
+}
+
+func (c *Client) doOnce(ctx context.Context, method, urlStr string, body any, out any) error {
 	var reader *strings.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -111,10 +175,7 @@ func (c *Client) doJSON(ctx context.Context, method, urlStr string, body any, ou
 			} `json:"error"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&errBody)
-		if errBody.Error.Message != "" {
-			return fmt.Errorf("google api %d: %s", resp.StatusCode, errBody.Error.Message)
-		}
-		return fmt.Errorf("google api returned status %d", resp.StatusCode)
+		return &APIError{StatusCode: resp.StatusCode, Status: errBody.Error.Status, Message: errBody.Error.Message}
 	}
 
 	if out == nil {
