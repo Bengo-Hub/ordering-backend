@@ -21,6 +21,8 @@ const (
 	businessInfoBase = "https://mybusinessbusinessinformation.googleapis.com/v1"
 	// reviews + reply still live under the v4 My Business host.
 	myBusinessV4Base = "https://mybusiness.googleapis.com/v4"
+	// notificationsBase holds the per-account Pub/Sub notification setting.
+	notificationsBase = "https://mybusinessnotifications.googleapis.com/v1"
 )
 
 // Client is a thin GBP API client bound to a single, already-valid access token.
@@ -262,6 +264,31 @@ func (c *Client) ListReviews(ctx context.Context, location, pageToken string) (R
 		out.Reviews = []Review{}
 	}
 	return out, nil
+}
+
+// GetReview reads one review.
+// GET https://mybusiness.googleapis.com/v4/{name=accounts/*/locations/*/reviews/*}
+func (c *Client) GetReview(ctx context.Context, reviewName string) (Review, error) {
+	endpoint := fmt.Sprintf("%s/%s", myBusinessV4Base, strings.Trim(reviewName, "/"))
+	var out Review
+	err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &out)
+	return out, err
+}
+
+// UpdateNotificationSetting asks Google to post the account's new and updated reviews to a
+// Pub/Sub topic ("projects/{project}/topics/{topic}"). One setting covers every location of
+// the account, and sending it again is harmless.
+// PATCH https://mybusinessnotifications.googleapis.com/v1/{name=accounts/*/notificationSetting}
+func (c *Client) UpdateNotificationSetting(ctx context.Context, account, topic string) error {
+	account = strings.Trim(account, "/")
+	name := account + "/notificationSetting"
+	endpoint := fmt.Sprintf("%s/%s?updateMask=pubsubTopic,notificationTypes", notificationsBase, name)
+	body := map[string]any{
+		"name":              name,
+		"pubsubTopic":       topic,
+		"notificationTypes": []string{"NEW_REVIEW", "UPDATED_REVIEW"},
+	}
+	return c.doJSON(ctx, http.MethodPatch, endpoint, body, nil)
 }
 
 // ReplyToReview posts (or updates) the owner reply on a review.

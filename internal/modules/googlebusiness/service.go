@@ -67,6 +67,8 @@ type Service struct {
 	frontendURL string       // where the callback sends the browser; {tenant} becomes the slug
 	keys        *KeyProvider // resolves AES keys (DB-first) for token encryption at rest
 	sso         *SSOLink     // fills SSO's review link when a location is connected; nil skips
+	pubsubTopic string         // Pub/Sub topic for new-review pushes; empty keeps them off
+	notifier    ReviewNotifier // publishes received reviews; nil drops them
 }
 
 // WithSSO makes a connected location also fill the tenant's review link in SSO.
@@ -379,6 +381,7 @@ func (s *Service) SelectLocation(ctx context.Context, tenantID uuid.UUID, outlet
 		return err
 	}
 	s.storeLocationReviewURL(ctx, tenantID, strings.TrimSpace(placeID), newReviewURI)
+	s.subscribeNewReviews(ctx, tenantID, outletID)
 	return nil
 }
 

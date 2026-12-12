@@ -275,6 +275,13 @@ func New(ctx context.Context) (*App, error) {
 	encryptionKeyProvider := googlebusiness.NewKeyProvider(ormClient)
 	googleBusinessSvc := googlebusiness.NewService(ormClient, googleOAuthCfg, cfg.Google.FrontendIntegrationsURL, log, encryptionKeyProvider).WithSSO(ssoReviewLink)
 	googleBusinessHandler := googlebusinesshandler.NewHandler(log, googleBusinessSvc)
+	// New-review pushes need the topic, the push audience and the push service account; a
+	// partial setup keeps them off so Google is never pointed at an endpoint that refuses it.
+	if pushVerifier := googlebusiness.NewPushVerifier(cfg.Google.PubSubAudience, cfg.Google.PubSubServiceAccount); pushVerifier != nil && cfg.Google.PubSubTopic != "" {
+		googleBusinessSvc.WithPubSub(cfg.Google.PubSubTopic)
+		googleBusinessHandler.WithPushVerifier(pushVerifier)
+		log.Info("app: google review notifications on")
+	}
 
 	// Platform-owner credential-encryption key management (GET/PUT /admin/encryption-key).
 	encryptionKeyHandler := confighandler.NewEncryptionKeyHandler(ormClient, encryptionKeyProvider, log)
@@ -485,6 +492,13 @@ func New(ctx context.Context) (*App, error) {
 
 		// Wire event publisher to order service for publishing order events
 		orderSvc.SetEventPublisher(eventPublisher)
+		if eventPublisher != nil {
+			pub := eventPublisher
+			googleBusinessSvc.SetReviewNotifier(func(ctx context.Context, tenantID, connectionID uuid.UUID, data map[string]any) error {
+				return pub.Publish(ctx, "ordering.google_review.received",
+					events.NewEvent("ordering.google_review.received", connectionID, tenantID, data))
+			})
+		}
 
 		if js != nil {
 			// Subscribe to auth-service events for user sync (JetStream durable consumers)

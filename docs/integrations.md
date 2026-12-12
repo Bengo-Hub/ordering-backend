@@ -631,6 +631,37 @@ enabled: My Business Account Management API, My Business Business Information AP
 Google My Business API (v4, reviews). Google grants Business Profile API access per project after
 an access request; until then the API calls fail with quota 0 and only the review link works.
 
+**New-review notifications (Pub/Sub push, off by default)**: rather than polling for reviews, I
+have Google post new and updated reviews to a Pub/Sub topic. A push subscription delivers them to
+`POST /api/v1/integrations/google/pubsub`. Ordering checks the Google-signed OIDC token on each
+push, reads the review with the tenant's token and publishes `ordering.google_review.received`
+for MarketFlow and the other apps. The event's aggregate is the connection. Its payload is
+`notification_type` (NEW_REVIEW or UPDATED_REVIEW), `review_name`, `location`, `location_name` and
+`place_id`. When the review can be read it also carries `review_id`, `star_rating`, `comment`,
+`reviewer_name`, `create_time`, `update_time` and `has_reply`. Picking a location points that
+Google account at the topic (`accounts/{id}/notificationSetting`). Unknown locations and other
+notification types are acknowledged and dropped. When a publish fails, the push gets a 503 and
+Pub/Sub sends it again.
+
+| Env | Value |
+|---|---|
+| `GOOGLE_GBP_PUBSUB_TOPIC` | `projects/<project>/topics/<topic>` |
+| `GOOGLE_GBP_PUBSUB_AUDIENCE` | the audience set on the push subscription, normally `https://orderingapi.codevertexafrica.com/api/v1/integrations/google/pubsub` |
+| `GOOGLE_GBP_PUBSUB_SERVICE_ACCOUNT` | the service account email the push subscription signs as |
+
+All three must be set; with any one missing, the endpoint answers 404 and no account is
+subscribed. Setup in the same Cloud project, once Business Profile API access is approved:
+
+1. Enable the My Business Notifications API and the Cloud Pub/Sub API.
+2. Create the topic. Grant `mybusiness-api-pubsub@system.gserviceaccount.com` the Pub/Sub
+   Publisher role on it, so Google can post to it.
+3. Create a service account for the push (no keys needed). Create a push subscription on the
+   topic with the endpoint URL above, authentication on, that service account, and the endpoint
+   URL as the audience.
+4. Set the three env values in `ordering-backend-secrets` and restart ordering-backend.
+5. Re-pick the location on each connected business's integrations page (or pick it for the first
+   time) so its account is subscribed.
+
 ### Self-Hosted Routing (Valhalla + TileServer-GL)
 
 **Purpose**: Geocoding, distance matrix, route ETA, map tile rendering

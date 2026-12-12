@@ -34,6 +34,7 @@ const maxReplyLength = 4096
 type Handler struct {
 	logger *zap.Logger
 	svc    *googlebusiness.Service
+	push   *googlebusiness.PushVerifier // checks Pub/Sub push tokens; nil keeps the push endpoint closed
 }
 
 // NewHandler creates a new Google Business Profile handler.
@@ -68,9 +69,11 @@ func (h *Handler) Register(r chi.Router, auth *identityhandler.Authenticator) {
 
 // RegisterPublicCallback mounts GET /integrations/google/callback outside the tenant
 // router (on /api/v1). Google needs one fixed redirect URI for every tenant; the signed
-// state says which tenant the consent belongs to.
+// state says which tenant the consent belongs to. The Pub/Sub push endpoint for new reviews
+// sits here too: one subscription serves every tenant, and the location names the tenant.
 func (h *Handler) RegisterPublicCallback(r chi.Router) {
 	r.Get("/integrations/google/callback", h.Callback)
+	r.Post("/integrations/google/pubsub", h.PubSubPush)
 }
 
 // notConfigured returns true (and writes a 503) when OAuth env is unset.

@@ -57,6 +57,14 @@ type GoogleConfig struct {
 	// The key is read directly in the googlebusiness module (GOOGLE_TOKEN_ENCRYPTION_KEY);
 	// this field is informational so it appears in config dumps.
 	TokenEncryptionKey string `envconfig:"GOOGLE_TOKEN_ENCRYPTION_KEY"`
+	// New-review pushes, off until all three are set (docs/integrations.md has the setup).
+	// PubSubTopic is "projects/{project}/topics/{topic}", the topic Google posts to.
+	PubSubTopic string `envconfig:"GOOGLE_GBP_PUBSUB_TOPIC"`
+	// PubSubAudience is the audience set on the push subscription, normally the push URL
+	// https://orderingapi.codevertexafrica.com/api/v1/integrations/google/pubsub
+	PubSubAudience string `envconfig:"GOOGLE_GBP_PUBSUB_AUDIENCE"`
+	// PubSubServiceAccount is the service account email the push subscription signs as.
+	PubSubServiceAccount string `envconfig:"GOOGLE_GBP_PUBSUB_SERVICE_ACCOUNT"`
 }
 
 type AppConfig struct {
