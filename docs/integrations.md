@@ -4,7 +4,7 @@
 
 This document provides detailed integration information for all external services and systems integrated with the Ordering backend, including internal Codevertex microservices and external third-party services.
 
-**Last Updated**: March 2026
+**Last Updated**: 12 December 2026
 
 ---
 
@@ -17,7 +17,8 @@ This document provides detailed integration information for all external service
 | **Logistics Service** | REST + Webhooks | ✅ Implemented | `internal/platform/logistics/client.go`, webhook handlers |
 | **Notifications Service** | REST + Events | ✅ Implemented | `internal/platform/notifications/client.go`, local module |
 | **Inventory Service** | REST + Events | ✅ Implemented | `internal/platform/inventory/client.go` (inventory-api MVP live with 8 endpoints) |
-| **POS Service** | Events | ✅ Implemented | Event publisher with catalog sync and pickup handoff |
+| **POS Service** | Events + S2S REST | ✅ Implemented | Online order handoff to the KDS (`ordering.order.confirmed`, `awaiting_acceptance`, `status.changed`), kitchen status back (`pos.online_order.preparing`, `pos.kds.order.ready`, `pos.online_order.collected`), catalog sync, `/s2s/orders` |
+| **Google Business Profile** | OAuth + REST + Pub/Sub push | ✅ Implemented, waiting on Google | `internal/modules/googlebusiness/`. The review link works today. Reading and replying to reviews and new-review pushes need Google's API approval; pushes are off until the three `GOOGLE_GBP_PUBSUB_*` values are set |
 | **NATS JetStream** | Events | ✅ Implemented | Publisher and subscriber in `internal/platform/events/` |
 | **Redis** | Cache | ✅ Implemented | `internal/platform/cache/redis.go` |
 | **PostgreSQL** | Database | ✅ Implemented | Ent ORM with **versioned Atlas migrations** at startup (`schema.WithDir(migrate.Dir)`) |
@@ -33,10 +34,11 @@ This document provides detailed integration information for all external service
 - User sync from auth-service events
 - Inventory client with stock availability, reservations, and consumption tracking
 - Notifications client with multi-channel support (email, SMS, push)
-- Event publisher for order lifecycle events (created, ready, cancelled, completed)
+- Event publisher for order lifecycle events (created, confirmed, ready, cancelled, completed, delivered, refunded)
 - Event publisher for payment events (initiated, completed, failed)
 - Event publisher for catalog sync (for POS integration)
-- Event publisher for pickup order handoff (ordering → POS)
+- Online order handoff to the POS KDS and kitchen status back to ordering
+- Google Business Profile: review link, reviews and replies, new-review pushes (`ordering.google_review.received`)
 
 **Platform Clients:**
 - `internal/platform/treasury/client.go` - Treasury service REST client
@@ -50,19 +52,21 @@ This document provides detailed integration information for all external service
 - `POST /api/v1/webhooks/treasury` - Treasury payment events
 - `POST /api/v1/webhooks/mpesa/*` - M-Pesa callbacks
 - `POST /api/v1/webhooks/logistics` - Logistics task events
+- `POST /api/v1/integrations/google/pubsub` - Google new-review pushes (Google-signed OIDC token; 404 until set up)
 
-**Events Published:**
-- `cafe.order.created` - Order placed (→ inventory, notifications)
-- `cafe.order.ready` - Order ready for delivery (→ logistics, notifications)
-- `cafe.order.cancelled` - Order cancelled (→ inventory, notifications)
-- `cafe.order.completed` - Order delivered (→ inventory, notifications)
-- `cafe.order.status.changed` - Status updates (→ notifications)
-- `cafe.payment.initiated` - Payment started (→ treasury)
-- `cafe.payment.completed` - Payment successful (→ notifications)
-- `cafe.payment.failed` - Payment failed (→ notifications)
-- `cafe.loyalty.points_awarded` - Loyalty points earned (→ notifications, POS)
+**Events Published** (stream `ordering`, subjects `ordering.>`, shared-events envelope, through the outbox):
+- `ordering.order.created`, `ordering.order.scheduled` - Order placed or scheduled
+- `ordering.order.awaiting_acceptance`, `ordering.order.confirmed` - Online order handed to the POS KDS (with items, fulfilment type, collection code)
+- `ordering.order.status.changed` - Every status change (→ POS KDS, notifications)
+- `ordering.order.ready`, `ordering.order.out_for_delivery`, `ordering.order.for_pickup` - Ready, on its way, ready to collect
+- `ordering.order.delivered`, `ordering.order.completed` - Finished (carry `google_review_url` for the order email)
+- `ordering.order.cancelled`, `ordering.order.refunded`, `ordering.order.payment_confirmed`
+- `ordering.payment.initiated`, `ordering.payment.completed`, `ordering.payment.failed`
+- `ordering.loyalty.points_awarded` - Loyalty points earned
 - `ordering.catalog.updated` - Catalog changes (→ POS sync)
-- `ordering.order.for_pickup` - Pickup order handoff (→ POS)
+- `ordering.google_review.received` - New or updated Google review (→ MarketFlow)
+
+**Events Consumed from POS** (stream `pos`): `pos.online_order.preparing`, `pos.kds.order.ready` (moves the order to ready), `pos.online_order.collected`.
 
 ---
 
@@ -427,35 +431,28 @@ This pattern applies to ALL services (logistics, inventory, POS, notifications, 
 
 ---
 
-#### KDS Integration (Hospitality — Critical Gap)
+#### KDS Integration (Hospitality, implemented)
 
-When a hospitality order (dine-in or pickup) placed via ordering-backend transitions to `confirmed` or `preparing`, pos-api must create KDS tickets so the kitchen sees the order without manual re-entry by a waiter.
+Online orders reach the kitchen without a waiter typing them in again, and the kitchen's
+progress comes back to the customer's order page.
 
-**Current state:** ordering-backend publishes `ordering.order.status.changed` on every status transition but pos-api does NOT yet subscribe. This means online hospitality orders are invisible to the KDS. See [pos-api Sprint 13](../../../pos-service/pos-api/docs/sprints/sprint-13-ordering-kds-integration.md).
+**Ordering to POS:**
+- `ordering.order.awaiting_acceptance` and `ordering.order.confirmed` hand the order to pos-api.
+  This is pos-api's single online-order ingestion path (`confirmed_consumer.go`). The payload carries
+  `items`, `fulfillment_type`, `outlet_id`, `instructions`, `delivery_address`, `payment_status`,
+  `collection_code` and the totals, so pos-api needs no call back to ordering.
+- `ordering.order.status.changed` (durable `pos-kds-order-events`) creates and updates KDS tickets.
+  A held order waits for `ordering.order.confirmed`.
+- `ordering.catalog.updated` refreshes pos-api's catalog projection. pos-api does not consume
+  `ordering.order.for_pickup`; the confirmed event covers pickup.
 
-**Required from ordering-backend (already implemented):**
-- `ordering.order.status.changed` NATS event published on every status transition
-- Event payload MUST include `fulfillment_type` and, for dine-in, `table_reference`
-- Event payload SHOULD include the full `items` array (SKU, name, quantity, notes, modifiers) so pos-api does not need a follow-up REST call
+**POS to ordering** (`internal/modules/ordering/pos_event_consumer.go`, stream `pos`):
+- `pos.online_order.preparing` moves the order to preparing.
+- `pos.kds.order.ready`, published once every KDS ticket of the order is ready, moves it to ready.
+- `pos.online_order.collected` closes a collected pickup order.
 
-**Recommended enhancement:** Ensure the `ordering.order.status.changed` event payload is enriched with full item details when `new_status IN (confirmed, preparing)` — this avoids a synchronous REST call from pos-api back to ordering-backend.
-
-**If item enrichment is not added to the event**, pos-api will call:
-- `GET /api/v1/{tenant}/orders/{order_id}` with `X-API-Key: {INTERNAL_SERVICE_KEY}` (S2S)
-- This endpoint must be accessible without a user Bearer token; add it under the ordering-backend S2S routes
-
-**Events Published (relevant to POS)**:
-- `ordering.order.status.changed` — pos-api subscribes (filter: `confirmed`, `preparing`, dine_in/pickup)
-- `ordering.order.for_pickup` — pos-api consumes for pickup order handoff (existing)
-- `ordering.catalog.updated` — pos-api consumes to refresh catalog projection (existing)
-
-**Events Consumed from POS**:
-- `pos.kds.order.ready` — (planned, Phase 2) pos-api publishes when all KDS tickets for an order are marked ready; ordering-backend may auto-transition order to `ready`
-- `pos.pickup.completed` — customer picked up order; close the ordering record
-
-**S2S API Key**:
-- ordering-backend accepts `X-API-Key: {INTERNAL_SERVICE_KEY}` on S2S order-detail routes (same shared platform key)
-- pos-api env var: `ORDERING_SERVICE_URL`, `INTERNAL_SERVICE_KEY`
+**S2S** (`X-API-Key: {INTERNAL_SERVICE_KEY}`): `/s2s/orders/{orderId}/status`, `/rider`, `/cancel`
+and `/payment/verify` on the tenant router. pos-api env: `ORDERING_SERVICE_URL`, `INTERNAL_SERVICE_KEY`.
 
 **Note**: Cash drawers, table management, and hotel folios are NOT in ordering-backend scope. Those belong entirely to pos-api.
 
