@@ -175,6 +175,7 @@ func (s *Service) updateUserFromAuthService(ctx context.Context, user *User, aut
 	if status, ok := authUserData["status"].(string); ok {
 		user.Status = status
 	}
+	user.Metadata = withSSOBirthday(user.Metadata, authUserData)
 
 	now := s.now()
 	user.SyncAt = &now
@@ -200,6 +201,33 @@ func (s *Service) updateUserFromAuthService(ctx context.Context, user *User, aut
 	}
 
 	return user, nil
+}
+
+// withSSOBirthday keeps the customer's optional SSO birthday ("DD/MM" or "DD/MM/YYYY", auth-api
+// profile.birthday) in the user's metadata, from whichever field the auth data carries it in:
+// "birthday", "profile.birthday" or "metadata.birthday". The order's CRM upsert forwards it; the
+// CRM is where the birthday lives. Data without one leaves the kept value alone (never cleared).
+func withSSOBirthday(meta map[string]any, authUserData map[string]interface{}) map[string]any {
+	pick := func(m any) string {
+		mm, _ := m.(map[string]interface{})
+		s, _ := mm["birthday"].(string)
+		return strings.TrimSpace(s)
+	}
+	b := pick(authUserData)
+	if b == "" {
+		b = pick(authUserData["profile"])
+	}
+	if b == "" {
+		b = pick(authUserData["metadata"])
+	}
+	if b == "" {
+		return meta
+	}
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["birthday"] = b
+	return meta
 }
 
 // createUserFromAuthService creates a new local user from auth-service data.
@@ -267,6 +295,7 @@ func (s *Service) createUserFromAuthService(ctx context.Context, authServiceUser
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	user.Metadata = withSSOBirthday(user.Metadata, authUserData)
 
 	if err := s.repo.CreateUser(ctx, user); err != nil {
 		return nil, fmt.Errorf("identity: create user from auth-service: %w", err)

@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -64,6 +65,42 @@ type PublicConfigResponse struct {
 	// PlaceholderNames are the names a guest may not check out under ("customer", "test"),
 	// lower case. The storefront checks them inline; guest checkout checks them again.
 	PlaceholderNames []string `json:"placeholder_names,omitempty"`
+	// TermsURL and PrivacyURL are the policies the checkout line points at: the business's own
+	// (auth-api tenant metadata terms_url / privacy_url) first, Codevertex's general ones as the
+	// fallback. PolicyOwner says whose they are ("tenant" when the business set either link).
+	TermsURL    string `json:"terms_url"`
+	PrivacyURL  string `json:"privacy_url"`
+	PolicyOwner string `json:"policy_owner"`
+}
+
+// Codevertex's general policies, the fallback when a business has none of its own. The privacy
+// page is /privacy, not /privacy-policy (which redirects to the account dashboard).
+const (
+	defaultTermsURL   = "https://accounts.codevertexafrica.com/terms-of-service"
+	defaultPrivacyURL = "https://accounts.codevertexafrica.com/privacy"
+)
+
+// applyPolicies fills the checkout policy links from tenant metadata, falling back per document
+// to Codevertex's. Only https links count as the business's own.
+func applyPolicies(resp *PublicConfigResponse, metadata map[string]any) {
+	own := func(key string) string {
+		s, _ := metadata[key].(string)
+		s = strings.TrimSpace(s)
+		if !strings.HasPrefix(s, "https://") {
+			return ""
+		}
+		return s
+	}
+	resp.TermsURL, resp.PrivacyURL, resp.PolicyOwner = own("terms_url"), own("privacy_url"), "tenant"
+	if resp.TermsURL == "" && resp.PrivacyURL == "" {
+		resp.PolicyOwner = "codevertex"
+	}
+	if resp.TermsURL == "" {
+		resp.TermsURL = defaultTermsURL
+	}
+	if resp.PrivacyURL == "" {
+		resp.PrivacyURL = defaultPrivacyURL
+	}
 }
 
 // placeholderNames reads the tenant's orders.guest_placeholder_names, then the platform
@@ -144,6 +181,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	if resp.Name == "" {
 		resp.Name = t.Slug
 	}
+	applyPolicies(&resp, nil) // Codevertex's until the tenant's own are read below
 
 	// Enrich with branding from Redis-cached auth-api tenant data.
 	if h.cache != nil && h.authURL != "" {
@@ -166,6 +204,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 				resp.Tagline = tagline
 			}
 			applyServiceBranding(&resp, details.Metadata)
+			applyPolicies(&resp, details.Metadata)
 			// Populate brand_palette from all brand colors
 			if details.BrandColors != nil {
 				resp.BrandPalette = make(map[string]string)

@@ -1,6 +1,7 @@
 package ordering
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -250,6 +251,15 @@ type UserContactInfo struct {
 	Email    string
 	FullName string
 	Phone    string
+	// Birthday is the signed-in customer's optional SSO birthday ("DD/MM" or "DD/MM/YYYY", user
+	// metadata "birthday"); passed to the CRM on the order's upsert, never stored on the order.
+	Birthday string
+}
+
+// UserBirthday reads the SSO birthday kept on a synced user's metadata, "" when none.
+func UserBirthday(meta map[string]any) string {
+	s, _ := meta["birthday"].(string)
+	return strings.TrimSpace(s)
 }
 
 // CustomerAddress represents a customer's delivery address.
@@ -535,6 +545,7 @@ type CheckoutRequest struct {
 	FulfillmentType       FulfillmentType
 	ScheduledFor          *time.Time
 	PaymentMethod         PaymentMethod
+	Consent               *CheckoutConsent
 }
 
 // CreateOrderFromItemsRequest is the request to create an order directly from a list of items (frontend contract).
@@ -558,6 +569,7 @@ type CreateOrderFromItemsRequest struct {
 	OrderNotes        string // customer's notes for the kitchen/outlet ("no onions", "ring the bell")
 	RequestUtensils   bool
 	MpesaCode         string // manual M-Pesa: confirmation code of the customer's payment to the Till/Paybill
+	Consent           *CheckoutConsent
 }
 
 // OutletLocation is the pickup point a rider is sent to: where the outlet is and how to reach it.
@@ -605,6 +617,18 @@ type GuestCheckoutRequest struct {
 	OrderNotes        string
 	RequestUtensils   bool
 	MpesaCode         string
+	Consent           *CheckoutConsent
+}
+
+// CheckoutConsent is the terms line the customer saw above the Place order button: "By placing
+// this order you agree to {business}'s Terms and Privacy policy". Placing the order accepts them,
+// and the CRM contact gets order notices and offers switched on (unless they opted out before).
+// Nil when the storefront showed no such line.
+type CheckoutConsent struct {
+	TermsURL    string
+	PrivacyURL  string
+	PolicyOwner string // "tenant" (the business's own policy) or "codevertex" (the fallback)
+	Version     string // optional
 }
 
 // RefundOrderRequest represents a request to refund an order.

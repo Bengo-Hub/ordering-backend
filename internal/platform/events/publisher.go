@@ -93,6 +93,7 @@ func NewEventWithSlug(fullType string, aggregateID, tenantID uuid.UUID, tenantSl
 // back to a direct JetStream publish when no outbox repo is wired. The subject argument is
 // retained for the direct path and call-site clarity; the outbox derives it from the event.
 func (p *Publisher) Publish(ctx context.Context, subject string, event *Event) error {
+	stampCRMContact(ctx, event)
 	if p.repo != nil {
 		return p.publishViaOutbox(ctx, event)
 	}

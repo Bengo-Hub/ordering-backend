@@ -784,7 +784,7 @@ func (r *EntRepository) ListOrders(ctx context.Context, filter OrderFilter) ([]O
 			domainOrder.DeliveryAddress = entAddressToDomain(addr)
 		}
 		if u := o.Edges.Customer; u != nil {
-			domainOrder.contact = &UserContactInfo{Email: u.Email, FullName: u.FullName, Phone: u.Phone}
+			domainOrder.contact = &UserContactInfo{Email: u.Email, FullName: u.FullName, Phone: u.Phone, Birthday: UserBirthday(u.Metadata)}
 		}
 		// Map eager-loaded order items
 		if edges := o.Edges.Items; len(edges) > 0 {
@@ -1235,6 +1235,7 @@ func (r *EntRepository) FindUserByID(ctx context.Context, userID uuid.UUID) (*Us
 		Email:    u.Email,
 		FullName: u.FullName,
 		Phone:    u.Phone,
+		Birthday: UserBirthday(u.Metadata),
 	}, nil
 }
 

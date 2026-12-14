@@ -801,6 +801,29 @@ subscribed. Setup in the same Cloud project, once Business Profile API access is
 
 ### Event Catalog
 
+#### Checkout consent, CRM link and crm_contact_id on order events (14 Dec 2026)
+
+The checkout shows "By placing this order you agree to {business}'s Terms and Privacy policy" above Place order. The links
+come from `GET /{tenant}/config` (`terms_url`, `privacy_url`, `policy_owner`): the business's own `terms_url` /
+`privacy_url` from its SSO tenant metadata first, Codevertex's general pages (accounts.codevertexafrica.com
+`/terms-of-service` and `/privacy`) for whatever the business has not set. The storefront sends what it showed as
+`consent: {termsUrl, privacyUrl, policyOwner}` on `POST /{tenant}/checkout` and `POST /{tenant}/checkout/guest`.
+
+Right after the order is created, before `ordering.order.created` goes out (`linkCustomer`, `internal/modules/ordering/checkout_consent.go`):
+- the consent is kept on the order (`metadata.checkout_consent`: accepted_at, terms_url, privacy_url, policy_owner, version, source);
+- the customer is upserted to MarketFlow (`POST /api/v1/internal/contacts/upsert`, 3 s cap, one retry on a network error
+  or 5xx after 200 to 400 ms) with `source: "ordering"`, `subscribed_email` and `subscribed_sms` on (SMS covers
+  WhatsApp), `consent_at`, and metadata `terms_accepted_at`, `terms_source`, `terms_policy_owner`, `terms_url`,
+  `privacy_url`, `terms_version`. MarketFlow never switches a channel back on for someone who opted out of it. No
+  consent sent (an older storefront) means no subscription change;
+- a signed-in customer's SSO birthday (user metadata `birthday`, copied from the auth user event's `profile.birthday`)
+  goes as `birthday`; it only fills a contact that has none, and one MarketFlow refuses is dropped so the link still forms;
+- the returned id is stored in `orders.crm_contact_id`. `BuildCheckoutResult` tries again when the first call failed.
+
+Every customer order event published for a linked order carries `crm_contact_id` (`events.WithCRMContact`, stamped in
+`Publisher.Publish`). notifications-api uses it to find the customer's phone or email when the event has none: a
+signed-in customer whose account has no phone used to get no WhatsApp at all.
+
 #### Outbound Events (Published by Ordering-Backend)
 
 **cafe.order.created**

@@ -195,6 +195,26 @@ type CheckoutRequestDTO struct {
 	// MpesaCode is the confirmation code of the customer's M-Pesa payment to the business
 	// Till/Paybill when paymentMethod is "mpesa_manual".
 	MpesaCode string `json:"mpesaCode,omitempty"`
+	// Consent is the terms line shown above Place order; placing the order accepts it.
+	Consent *CheckoutConsentDTO `json:"consent,omitempty"`
+}
+
+// CheckoutConsentDTO is the "By placing this order you agree to {business}'s Terms and Privacy
+// policy" line the storefront showed: the links it pointed at and whose policy they are (the
+// business's own, or Codevertex's when the business has none).
+type CheckoutConsentDTO struct {
+	TermsURL    string `json:"termsUrl,omitempty"`
+	PrivacyURL  string `json:"privacyUrl,omitempty"`
+	PolicyOwner string `json:"policyOwner,omitempty"` // "tenant" | "codevertex"
+	Version     string `json:"version,omitempty"`
+}
+
+// toConsent maps the DTO to the domain value; nil stays nil.
+func (d *CheckoutConsentDTO) toConsent() *ordering.CheckoutConsent {
+	if d == nil {
+		return nil
+	}
+	return &ordering.CheckoutConsent{TermsURL: d.TermsURL, PrivacyURL: d.PrivacyURL, PolicyOwner: d.PolicyOwner, Version: d.Version}
 }
 
 // UpdateStatusRequest represents a request to update order status.
@@ -236,6 +256,8 @@ type GuestCheckoutRequestDTO struct {
 	OrderNotes        string         `json:"orderNotes,omitempty"`
 	RequestUtensils   bool           `json:"requestUtensils,omitempty"`
 	MpesaCode         string         `json:"mpesaCode,omitempty"`
+	// Consent is the terms line shown above Place order; placing the order accepts it.
+	Consent *CheckoutConsentDTO `json:"consent,omitempty"`
 }
 
 // CreateOrderRequestDTO is the request body for POST /orders (create order from items, frontend contract).
@@ -710,6 +732,7 @@ func (h *OrderHandler) Checkout(w http.ResponseWriter, r *http.Request) {
 			OrderNotes:        req.OrderNotes,
 			RequestUtensils:   req.RequestUtensils,
 			MpesaCode:         req.MpesaCode,
+			Consent:           req.Consent.toConsent(),
 		})
 		if err != nil {
 			h.handleError(w, err)
@@ -753,6 +776,7 @@ func (h *OrderHandler) Checkout(w http.ResponseWriter, r *http.Request) {
 		FulfillmentType:       fulfillmentType,
 		ScheduledFor:          scheduledFor,
 		PaymentMethod:         ordering.PaymentMethod(req.PaymentMethod),
+		Consent:               req.Consent.toConsent(),
 	})
 	if err != nil {
 		h.handleError(w, err)
@@ -2041,6 +2065,7 @@ func (h *OrderHandler) GuestCheckout(w http.ResponseWriter, r *http.Request) {
 		OrderNotes:        req.OrderNotes,
 		RequestUtensils:   req.RequestUtensils,
 		MpesaCode:         req.MpesaCode,
+		Consent:           req.Consent.toConsent(),
 	})
 	if err != nil {
 		h.handleError(w, err)

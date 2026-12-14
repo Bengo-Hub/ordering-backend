@@ -160,6 +160,9 @@ func (h *EventHandler) HandleAuthUserCreated(ctx context.Context, evt *sharedeve
 		"status":    strFromPayload(evt.Payload, "status"),
 		"roles":     roles,
 		"metadata":  evt.Payload["metadata"],
+		// The optional SSO birthday, kept for the order's CRM upsert (withSSOBirthday).
+		"profile":  evt.Payload["profile"],
+		"birthday": evt.Payload["birthday"],
 	}
 
 	user, err := h.service.SyncUserFromAuthService(ctx, authServiceUserID, tenantID, authUserData, "")
@@ -209,6 +212,8 @@ func (h *EventHandler) HandleAuthUserUpdated(ctx context.Context, evt *sharedeve
 				"phone":     strFromPayload(evt.Payload, "phone"),
 				"status":    strFromPayload(evt.Payload, "status"),
 				"metadata":  evt.Payload["metadata"],
+				"profile":   evt.Payload["profile"],
+				"birthday":  evt.Payload["birthday"],
 			}
 			_, err = h.service.SyncUserFromAuthService(ctx, authServiceUserID, tenantID, authUserData, "")
 			if err != nil {
@@ -226,6 +231,8 @@ func (h *EventHandler) HandleAuthUserUpdated(ctx context.Context, evt *sharedeve
 		"phone":     strFromPayload(evt.Payload, "phone"),
 		"status":    strFromPayload(evt.Payload, "status"),
 		"metadata":  evt.Payload["metadata"],
+		"profile":   evt.Payload["profile"],
+		"birthday":  evt.Payload["birthday"],
 	}
 
 	_, err = h.service.updateUserFromAuthService(ctx, user, authUserData)

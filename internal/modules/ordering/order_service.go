@@ -400,6 +400,9 @@ func (s *OrderService) Checkout(ctx context.Context, req CheckoutRequest) (*Orde
 	// Create initial order event
 	s.createOrderEvent(ctx, order.ID, "order_created", "", string(OrderStatusPending), nil, &req.UserID, "user", "")
 
+	// Keep the customer's consent and link the CRM contact before order.created goes out.
+	s.linkCustomer(ctx, order, req.Consent)
+
 	// Publish order.created event to NATS
 	s.publishOrderCreated(ctx, order, len(cart.Items))
 
@@ -593,6 +596,7 @@ func (s *OrderService) CreateOrderFromItems(ctx context.Context, req CreateOrder
 	}
 
 	s.createOrderEvent(ctx, order.ID, "order_created", "", string(OrderStatusPending), nil, &req.UserID, "user", "")
+	s.linkCustomer(ctx, order, req.Consent)
 	s.publishOrderCreated(ctx, order, len(req.Items))
 
 	// For scheduled orders, publish a scheduling event so logistics can plan ahead
@@ -713,20 +717,8 @@ func (s *OrderService) BuildCheckoutResult(ctx context.Context, order *Order, cu
 	// link the order, so the order, the payment intent, and downstream events all carry
 	// crm_contact_id. Best-effort and non-fatal — never blocks checkout. Keyed by phone (the CRM's
 	// per-tenant unique key); ordering stores only the reference, never customer PII.
-	if order.CrmContactID == nil && s.crmClient.Enabled() && (customerPhone != "" || customerEmail != "") {
-		name := order.CustomerName
-		if name == "" {
-			s.enrichOrderContact(ctx, order)
-			name = order.CustomerName
-		}
-		if cid := s.crmClient.UpsertContact(ctx, order.TenantID, customerPhone, customerEmail, name); cid != uuid.Nil {
-			order.CrmContactID = &cid
-			if err := s.repo.UpdateOrder(ctx, order); err != nil {
-				s.logger.Warn("failed to persist crm_contact_id on order",
-					zap.String("order_id", order.ID.String()), zap.Error(err))
-			}
-		}
-	}
+	// linkCustomer already tried this when the order was created; this retries a CRM outage.
+	s.linkCRMContact(ctx, order, customerEmail, customerPhone)
 
 	// Booking deposits: for event-ticket / service-appointment carts the outlet may collect
 	// only a deposit % up front (the balance is settled at the appointment). payableAmount is
@@ -1084,6 +1076,7 @@ func (s *OrderService) GuestCheckout(ctx context.Context, req GuestCheckoutReque
 	}
 
 	s.createOrderEvent(ctx, order.ID, "order_created", "", string(OrderStatusPending), nil, nil, "guest", "")
+	s.linkCustomer(ctx, order, req.Consent)
 	s.publishOrderCreated(ctx, order, len(orderItems))
 	if order.ScheduledFor != nil {
 		s.publishOrderScheduled(ctx, order)
@@ -1950,6 +1943,7 @@ func (s *OrderService) publishOrderRefunded(ctx context.Context, order *Order, r
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderRefundedData{
 		OrderID:       order.ID,
 		OrderNumber:   order.OrderNumber,
@@ -2159,6 +2153,7 @@ func (s *OrderService) publishOutletHandoff(ctx context.Context, order *Order, a
 		return
 	}
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	if len(order.Items) == 0 {
 		if items, lErr := s.repo.ListOrderItems(ctx, order.ID); lErr == nil {
 			order.Items = items
@@ -2748,6 +2743,7 @@ func (s *OrderService) publishOrderCreated(ctx context.Context, order *Order, it
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderCreatedData{
 		OrderID:        order.ID,
 		OrderNumber:    order.OrderNumber,
@@ -2778,6 +2774,7 @@ func (s *OrderService) publishOrderStatusChanged(ctx context.Context, order *Ord
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderStatusChangedData{
 		OrderID:        order.ID,
 		OrderNumber:    order.OrderNumber,
@@ -2831,6 +2828,7 @@ func (s *OrderService) publishOrderScheduled(ctx context.Context, order *Order) 
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderScheduledData{
 		OrderID:       order.ID,
 		OrderNumber:   order.OrderNumber,
@@ -2858,6 +2856,7 @@ func (s *OrderService) publishOrderForPickup(ctx context.Context, order *Order) 
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	// Populate line items so POS creates the click-and-collect order WITH priced lines.
 	// Previously Items was left nil, so every pickup order reached POS empty.
 	if len(order.Items) == 0 {
@@ -2904,6 +2903,7 @@ func (s *OrderService) publishOrderOutForDelivery(ctx context.Context, order *Or
 		return
 	}
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderOutForDeliveryData{
 		OrderID:       order.ID,
 		OrderNumber:   order.OrderNumber,
@@ -2949,6 +2949,7 @@ func (s *OrderService) publishOrderReady(ctx context.Context, order *Order) {
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderReadyData{
 		OrderID:         order.ID,
 		OrderNumber:     order.OrderNumber,
@@ -3051,6 +3052,7 @@ func (s *OrderService) publishOrderCompleted(ctx context.Context, order *Order) 
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderCompletedData{
 		OrderID:         order.ID,
 		OrderNumber:     order.OrderNumber,
@@ -3081,6 +3083,7 @@ func (s *OrderService) publishOrderDelivered(ctx context.Context, order *Order) 
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderDeliveredData{
 		OrderID:         order.ID,
 		OrderNumber:     order.OrderNumber,
@@ -3108,6 +3111,7 @@ func (s *OrderService) publishOrderCancelled(ctx context.Context, order *Order, 
 	}
 
 	ci := s.orderContactInfo(ctx, order)
+	ctx = events.WithCRMContact(ctx, order.CrmContactID)
 	data := events.OrderCancelledData{
 		OrderID:       order.ID,
 		OrderNumber:   order.OrderNumber,
