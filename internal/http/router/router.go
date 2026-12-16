@@ -501,6 +501,7 @@ func New(
 					// Safe when OAuth env is unset: endpoints return 503 "not configured".
 					if googleBusinessHandler != nil && authenticator != nil {
 						googleBusinessHandler.Register(ord, authenticator)
+						googleBusinessHandler.RegisterPlatform(ord, authenticator)
 					}
 
 					// Webhook routes (no auth required - use signature verification)

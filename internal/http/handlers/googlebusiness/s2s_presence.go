@@ -16,11 +16,12 @@ import (
 // on the same service-key router and error contract as status and reviews:
 //
 //	GET    /location                       Location details (Business Information v1 shape)
-//	PATCH  /location                       {description?, regular_hours?, primary_phone?, website_uri?}
+//	PATCH  /location                       {description?, regular_hours?, primary_phone?, website_uri?, special_hours?, services?}
 //	POST   /posts                          {topic_type, summary, media_url, cta, offer, event}
 //	GET    /posts?page_token=              {localPosts, nextPageToken}
 //	DELETE /posts/{postId}
 //	POST   /photos                         {source_url, category, description}
+//	GET    /photos?page_token=             {mediaItems, totalMediaItemCount, nextPageToken}
 //	GET    /performance?from=&to=&metrics= {metrics: {METRIC: [{date, value}]}}
 //	GET    /keywords?from=&to=&page_token= {keywords: [{keyword, value, below_threshold}], next_page_token}
 //
@@ -33,6 +34,7 @@ func (h *Handler) registerPresenceS2S(r chi.Router) {
 	r.Get("/posts", h.s2sListPosts)
 	r.Delete("/posts/{postId}", h.s2sDeletePost)
 	r.Post("/photos", h.s2sAddPhoto)
+	r.Get("/photos", h.s2sListPhotos)
 	r.Get("/performance", h.s2sPerformance)
 	r.Get("/keywords", h.s2sKeywords)
 }
@@ -148,6 +150,22 @@ func (h *Handler) s2sAddPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s2sJSON(w, http.StatusCreated, item)
+}
+
+func (h *Handler) s2sListPhotos(w http.ResponseWriter, r *http.Request) {
+	tid, ok := h.s2sTenant(w, r)
+	if !ok {
+		return
+	}
+	page, err := h.svc.ListPhotos(r.Context(), tid, r.URL.Query().Get("page_token"))
+	if err != nil {
+		h.s2sFail(w, err)
+		return
+	}
+	if page.MediaItems == nil {
+		page.MediaItems = []googlebusiness.MediaItem{}
+	}
+	s2sJSON(w, http.StatusOK, page)
 }
 
 // dayRange reads ?from=&to= as YYYY-MM-DD, defaulting to the last 28 days.

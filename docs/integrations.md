@@ -577,11 +577,12 @@ through ordering, which keeps the Google tokens. Shared `INTERNAL_SERVICE_KEY` a
 | `GET /api/v1/s2s/{tenant}/google/reviews?since=<RFC3339>&page_token=` | `{reviews:[{id, stars, text, author_name, create_time, update_time, reply:{comment, update_time} or null}], next_page_token, total, average_rating}`, newest change first; paging stops once `since` is passed |
 | `PUT /api/v1/s2s/{tenant}/google/reviews/{reviewId}/reply` `{comment}` | `{status:"replied"}` |
 | `GET /api/v1/s2s/{tenant}/google/location` | Business Information `Location`: `name, title, profile.description, regularHours.periods[{openDay, openTime{hours,minutes}, closeDay, closeTime}], phoneNumbers{primaryPhone, additionalPhones}, websiteUri, metadata{placeId, mapsUri, newReviewUri}` |
-| `PATCH /api/v1/s2s/{tenant}/google/location` `{description?, regular_hours?, primary_phone?, website_uri?}` | the updated `Location`. Only these fields; ordering builds the `updateMask`, and keeps the profile's other phone numbers (Google needs the whole `phoneNumbers` object) |
+| `PATCH /api/v1/s2s/{tenant}/google/location` `{description?, regular_hours?, primary_phone?, website_uri?, special_hours?:[{date, closed, open, close}], services?:[{name, description}]}` | the updated `Location`. Only these fields; ordering builds the `updateMask`, and keeps the profile's other phone numbers (Google needs the whole `phoneNumbers` object). Special hours replace the same dates and services are added by name; everything else on the profile stays. Since 16 December 2026 the `Location` also carries `specialHours, categories, serviceItems, openInfo` and the metadata flags `hasGoogleUpdated, hasPendingEdits, canModifyServiceList, hasVoiceOfMerchant` |
 | `POST /api/v1/s2s/{tenant}/google/posts` `{topic_type, summary, media_url, cta{action_type, url}, offer{coupon, redeem_url, terms}, event{title, start, end}}` | 201 with Google's `LocalPost` (`name, topicType, summary, searchUrl, state, createTime, ...`). Topic types STANDARD, OFFER and EVENT; Google allows no product posts through the API; start and end are dates or RFC 3339 times |
 | `GET /api/v1/s2s/{tenant}/google/posts?page_token=` | `{localPosts:[LocalPost], nextPageToken}` |
 | `DELETE /api/v1/s2s/{tenant}/google/posts/{postId}` | `{status:"deleted"}` |
 | `POST /api/v1/s2s/{tenant}/google/photos` `{source_url, category, description}` | 201 with Google's `MediaItem`. The category defaults to ADDITIONAL; Google needs photos of at least 250 px on the short side and 10 KB |
+| `GET /api/v1/s2s/{tenant}/google/photos?page_token=` | `{mediaItems, totalMediaItemCount, nextPageToken}` |
 | `GET /api/v1/s2s/{tenant}/google/performance?from=&to=&metrics=` | `{from, to, metrics:{METRIC:[{date, value}]}}`. The range defaults to the last 28 days, at most 180; the default metrics are impressions by maps and search on desktop and mobile, calls, direction requests and website clicks |
 | `GET /api/v1/s2s/{tenant}/google/keywords?from=&to=&page_token=` | `{keywords:[{keyword, value, below_threshold}], next_page_token}`, the monthly search terms. `below_threshold` means Google only says the count is under `value` |
 
@@ -612,7 +613,16 @@ status becomes `reconnect`. The integration is tenant-wide; the outlet header is
 admin route needs `ordering.config.manage` and works on the URL tenant only. The callback tenant
 comes from the signed state, and on the older tenant callback path it must match the URL tenant.
 
-**Configuration** (platform, env from the `ordering-backend-secrets` Secret):
+**The Google client is saved in the app (16 December 2026)**: a platform owner enters it under
+Platform, Google Business (`GET` and `PUT /api/v1/admin/google-client`, platform owner only). It is
+kept in the platform service-config rows `google_business_client_id`, `google_business_client_secret`
+(encrypted) and `google_business_redirect_url`, and takes effect within 30 seconds. The secret is
+never returned; leaving it empty keeps the saved one for the same client ID. Saving is refused when
+the server has no real encryption key. The client must come from the Cloud project Google approved
+for the Business Profile APIs, which is not the project of our sign-in client.
+
+**Fallback configuration** (env from the `ordering-backend-secrets` Secret, used when nothing is
+saved):
 
 | Env | Value |
 |---|---|
@@ -621,7 +631,7 @@ comes from the signed state, and on the older tenant callback path it must match
 | `GOOGLE_OAUTH_REDIRECT_URL` | `https://orderingapi.codevertexafrica.com/api/v1/integrations/google/callback` |
 | `GOOGLE_FRONTEND_INTEGRATIONS_URL` | optional, default `https://ordering.codevertexafrica.com/{tenant}/dashboard/staff/integrations` |
 
-All three OAuth values must be set or the connect path stays off (`configured: false`) and the
+All three OAuth values must be set, in the app or the env, or the connect path stays off (`configured: false`) and the
 page offers the review link only. In Google Cloud the project needs the OAuth consent screen with
 the `https://www.googleapis.com/auth/business.manage` scope, the redirect URI above, and these APIs
 enabled: My Business Account Management API, My Business Business Information API and the

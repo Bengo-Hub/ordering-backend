@@ -62,7 +62,8 @@ type StatusResult struct {
 // Service orchestrates the GBP connection lifecycle for a tenant.
 type Service struct {
 	client      *ent.Client
-	oauth       OAuthConfig
+	oauth       OAuthConfig    // the environment's client; the saved one comes first (oauthConfig)
+	platform    platformClient // the saved client, cached
 	logger      *zap.Logger
 	frontendURL string       // where the callback sends the browser; {tenant} becomes the slug
 	keys        *KeyProvider // resolves AES keys (DB-first) for token encryption at rest
@@ -101,7 +102,7 @@ func NewService(client *ent.Client, oauth OAuthConfig, frontendURL string, logge
 func (s *Service) Keys() *KeyProvider { return s.keys }
 
 // IsConfigured reports whether the OAuth client credentials are present.
-func (s *Service) IsConfigured() bool { return s.oauth.IsConfigured() }
+func (s *Service) IsConfigured() bool { return s.oauthClient().IsConfigured() }
 
 // slugPattern limits the slug placed into the post-callback redirect, so a tampered
 // state can never turn the redirect into a link to another site.
@@ -229,7 +230,7 @@ func (s *Service) Connect(tenantID uuid.UUID, slug string, outletID *uuid.UUID) 
 	if err != nil {
 		return "", err
 	}
-	return s.oauth.AuthCodeURL(state), nil
+	return s.oauthClient().AuthCodeURL(state), nil
 }
 
 // HandleCallback exchanges the code, stores encrypted tokens, and best-effort
@@ -260,7 +261,7 @@ func (s *Service) HandleCallback(ctx context.Context, state, code string, expect
 		}
 	}
 
-	token, err := s.oauth.Exchange(ctx, code)
+	token, err := s.oauthClient().Exchange(ctx, code)
 	if err != nil {
 		return p, fmt.Errorf("exchange code: %w", err)
 	}
@@ -505,7 +506,7 @@ func (s *Service) validToken(ctx context.Context, tenantID uuid.UUID, outletID *
 		_, _ = conn.Update().SetStatus(statusReconnect).Save(ctx)
 		return nil, nil, ErrReconnect
 	}
-	refreshed, err := s.oauth.Refresh(ctx, token.RefreshToken)
+	refreshed, err := s.oauthClient().Refresh(ctx, token.RefreshToken)
 	if err != nil {
 		if errors.Is(err, errInvalidGrant) {
 			// Google will not refresh this token again; ask the business to reconnect.

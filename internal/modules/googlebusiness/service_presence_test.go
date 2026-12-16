@@ -27,7 +27,8 @@ func TestToLocalPost(t *testing.T) {
 		End   string `json:"end"`
 	}{Title: "Wine night", Start: "2026-12-20T18:30:00+03:00", End: "2026-12-20"}
 	p, err = toLocalPost(ev)
-	if err != nil || p.Event.Schedule.StartDate != (GDate{2026, 12, 20}) || p.Event.Schedule.StartTime.Hours != 18 || p.Event.Schedule.EndTime != nil {
+	if err != nil || p.Event.Schedule.StartDate != (GDate{2026, 12, 20}) || p.Event.Schedule.StartTime.Hours != 18 ||
+		p.Event.Schedule.EndTime == nil || *p.Event.Schedule.EndTime != (TimeOfDay{Hours: 23, Minutes: 59}) {
 		t.Fatalf("event post: %v %+v", err, p.Event)
 	}
 

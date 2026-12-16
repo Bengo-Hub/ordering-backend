@@ -51,6 +51,10 @@ type LocationUpdate struct {
 	RegularHours []TimePeriod `json:"regular_hours"`
 	PrimaryPhone *string      `json:"primary_phone"`
 	WebsiteURI   *string      `json:"website_uri"`
+	// SpecialHours sets these dates; other dates stay. Services are added by name; the
+	// profile's own stay (location_extras.go).
+	SpecialHours []SpecialDay   `json:"special_hours"`
+	Services     []ServiceInput `json:"services"`
 }
 
 var weekDays = map[string]bool{"MONDAY": true, "TUESDAY": true, "WEDNESDAY": true, "THURSDAY": true, "FRIDAY": true, "SATURDAY": true, "SUNDAY": true}
@@ -85,22 +89,48 @@ func (s *Service) UpdateLocation(ctx context.Context, tenantID uuid.UUID, in Loc
 		body["websiteUri"] = u.String()
 		mask = append(mask, "websiteUri")
 	}
-	if len(mask) == 0 && in.PrimaryPhone == nil {
+	days, err := toSpecialPeriods(in.SpecialHours)
+	if err != nil {
+		return LocationDetails{}, err
+	}
+	if err := checkServices(in.Services); err != nil {
+		return LocationDetails{}, err
+	}
+	if in.PrimaryPhone != nil && strings.TrimSpace(*in.PrimaryPhone) == "" {
+		return LocationDetails{}, invalid("primary_phone is empty")
+	}
+	merge := in.PrimaryPhone != nil || len(days) > 0 || len(in.Services) > 0
+	if len(mask) == 0 && !merge {
 		return LocationDetails{}, invalid("nothing to update")
 	}
 	c, loc, err := s.locationClient(ctx, tenantID)
 	if err != nil {
 		return LocationDetails{}, err
 	}
-	if in.PrimaryPhone != nil {
-		phone := strings.TrimSpace(*in.PrimaryPhone)
-		if phone == "" {
-			return LocationDetails{}, invalid("primary_phone is empty")
+	// Google replaces these fields whole, so what the profile already has is sent back with them.
+	var current LocationDetails
+	if merge {
+		if current, err = c.GetLocationDetails(ctx, loc); err != nil {
+			return LocationDetails{}, err
 		}
-		current, err := c.GetLocationDetails(ctx, loc)
+	}
+	if len(days) > 0 {
+		if in.RegularHours == nil && (current.RegularHours == nil || len(current.RegularHours.Periods) == 0) {
+			return LocationDetails{}, invalid("Google needs regular hours before special hours")
+		}
+		body["specialHours"] = map[string]any{"specialHourPeriods": mergeSpecial(current, days, time.Now())}
+		mask = append(mask, "specialHours")
+	}
+	if len(in.Services) > 0 {
+		items, err := mergeServices(current, in.Services)
 		if err != nil {
 			return LocationDetails{}, err
 		}
+		body["serviceItems"] = items
+		mask = append(mask, "serviceItems")
+	}
+	if in.PrimaryPhone != nil {
+		phone := strings.TrimSpace(*in.PrimaryPhone)
 		numbers := map[string]any{"primaryPhone": phone}
 		if current.PhoneNumbers != nil && len(current.PhoneNumbers.AdditionalPhones) > 0 {
 			numbers["additionalPhones"] = current.PhoneNumbers.AdditionalPhones
@@ -190,6 +220,13 @@ func toLocalPost(in PostInput) (LocalPost, error) {
 		if ev.Schedule.EndDate, ev.Schedule.EndTime, err = gDayTime(in.Event.End); err != nil {
 			return p, invalid("event.end must be a date or an RFC 3339 time")
 		}
+		// Google wants all four values: a date alone runs from midnight to the last minute.
+		if ev.Schedule.StartTime == nil {
+			ev.Schedule.StartTime = &TimeOfDay{}
+		}
+		if ev.Schedule.EndTime == nil {
+			ev.Schedule.EndTime = &TimeOfDay{Hours: 23, Minutes: 59}
+		}
 		p.Event = ev
 	}
 	if p.TopicType == "OFFER" && in.Offer != nil {
@@ -252,6 +289,15 @@ func (s *Service) AddPhoto(ctx context.Context, tenantID uuid.UUID, sourceURL, c
 		return MediaItem{}, err
 	}
 	return c.CreatePhoto(ctx, loc, sourceURL, category, description)
+}
+
+// ListPhotos lists the chosen location's photos and videos.
+func (s *Service) ListPhotos(ctx context.Context, tenantID uuid.UUID, pageToken string) (MediaPage, error) {
+	c, loc, err := s.locationClient(ctx, tenantID)
+	if err != nil {
+		return MediaPage{}, err
+	}
+	return c.ListPhotos(ctx, loc, pageToken)
 }
 
 // DefaultDailyMetrics are read when MarketFlow names none.

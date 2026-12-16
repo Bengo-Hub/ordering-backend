@@ -2,6 +2,7 @@ package googlebusiness
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,7 +18,7 @@ import (
 const performanceBase = "https://businessprofileperformance.googleapis.com/v1"
 
 // locationReadMask is what MarketFlow's presence profile compares.
-const locationReadMask = "name,title,profile,regularHours,phoneNumbers,websiteUri,metadata"
+const locationReadMask = "name,title,profile,regularHours,specialHours,phoneNumbers,websiteUri,categories,serviceItems,openInfo,metadata"
 
 // TimeOfDay is Google's time of day.
 type TimeOfDay struct {
@@ -47,12 +48,72 @@ type LocationDetails struct {
 		PrimaryPhone     string   `json:"primaryPhone,omitempty"`
 		AdditionalPhones []string `json:"additionalPhones,omitempty"`
 	} `json:"phoneNumbers,omitempty"`
-	WebsiteURI string `json:"websiteUri,omitempty"`
-	Metadata   struct {
-		PlaceID      string `json:"placeId,omitempty"`
-		MapsURI      string `json:"mapsUri,omitempty"`
-		NewReviewURI string `json:"newReviewUri,omitempty"`
+	WebsiteURI   string `json:"websiteUri,omitempty"`
+	SpecialHours *struct {
+		Periods []SpecialPeriod `json:"specialHourPeriods"`
+	} `json:"specialHours,omitempty"`
+	Categories *struct {
+		Primary    Category   `json:"primaryCategory"`
+		Additional []Category `json:"additionalCategories,omitempty"`
+	} `json:"categories,omitempty"`
+	ServiceItems []ServiceItem `json:"serviceItems,omitempty"`
+	OpenInfo     *struct {
+		Status string `json:"status"` // OPEN, CLOSED_PERMANENTLY, CLOSED_TEMPORARILY
+	} `json:"openInfo,omitempty"`
+	Metadata struct {
+		PlaceID              string `json:"placeId,omitempty"`
+		MapsURI              string `json:"mapsUri,omitempty"`
+		NewReviewURI         string `json:"newReviewUri,omitempty"`
+		HasGoogleUpdated     bool   `json:"hasGoogleUpdated,omitempty"`     // Google changed something itself
+		HasPendingEdits      bool   `json:"hasPendingEdits,omitempty"`      // an edit is still under review
+		CanModifyServiceList bool   `json:"canModifyServiceList,omitempty"` // services may be set
+		HasVoiceOfMerchant   bool   `json:"hasVoiceOfMerchant,omitempty"`   // verified and in good standing
 	} `json:"metadata"`
+}
+
+// SpecialPeriod is the hours of one date that differ from the week's.
+type SpecialPeriod struct {
+	StartDate GDate      `json:"startDate"`
+	OpenTime  *TimeOfDay `json:"openTime,omitempty"`
+	EndDate   *GDate     `json:"endDate,omitempty"`
+	CloseTime *TimeOfDay `json:"closeTime,omitempty"`
+	Closed    bool       `json:"closed,omitempty"`
+}
+
+// Category is a business category; ServiceTypes are the services Google already knows for it.
+type Category struct {
+	Name         string `json:"name"`
+	DisplayName  string `json:"displayName,omitempty"`
+	ServiceTypes []struct {
+		ID          string `json:"serviceTypeId"`
+		DisplayName string `json:"displayName"`
+	} `json:"serviceTypes,omitempty"`
+}
+
+// ServiceItem is one service: structured (Google's own type) or free form.
+type ServiceItem struct {
+	Price      json.RawMessage    `json:"price,omitempty"`
+	Structured *StructuredService `json:"structuredServiceItem,omitempty"`
+	FreeForm   *FreeFormService   `json:"freeFormServiceItem,omitempty"`
+}
+
+// StructuredService is a service Google already knows for the category.
+type StructuredService struct {
+	ServiceTypeID string `json:"serviceTypeId"`
+	Description   string `json:"description,omitempty"`
+}
+
+// FreeFormService is a service in the business's own words.
+type FreeFormService struct {
+	Category string       `json:"category"`
+	Label    ServiceLabel `json:"label"`
+}
+
+// ServiceLabel is a free-form service's text.
+type ServiceLabel struct {
+	DisplayName  string `json:"displayName"`
+	Description  string `json:"description,omitempty"`
+	LanguageCode string `json:"languageCode,omitempty"`
 }
 
 // infoName turns a stored accounts/{a}/locations/{l} into the locations/{l} Business Information
@@ -172,6 +233,7 @@ type MediaItem struct {
 		Category string `json:"category"`
 	} `json:"locationAssociation"`
 	Description string `json:"description,omitempty"`
+	CreateTime  string `json:"createTime,omitempty"`
 }
 
 // CreatePhoto adds a photo from a public URL (Google fetches it).
@@ -180,6 +242,25 @@ func (c *Client) CreatePhoto(ctx context.Context, location, sourceURL, category,
 	in.LocationAssociation.Category = category
 	var out MediaItem
 	err := c.doJSON(ctx, http.MethodPost, myBusinessV4Base+"/"+location+"/media", in, &out)
+	return out, err
+}
+
+// MediaPage is one page of the location's photos and videos. Total counts every one of them.
+type MediaPage struct {
+	MediaItems    []MediaItem `json:"mediaItems"`
+	Total         int         `json:"totalMediaItemCount"`
+	NextPageToken string      `json:"nextPageToken"`
+}
+
+// ListPhotos lists the location's media, up to 100 a page.
+func (c *Client) ListPhotos(ctx context.Context, location, pageToken string) (MediaPage, error) {
+	q := url.Values{}
+	q.Set("pageSize", "100")
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+	var out MediaPage
+	err := c.doJSON(ctx, http.MethodGet, myBusinessV4Base+"/"+location+"/media?"+q.Encode(), nil, &out)
 	return out, err
 }
 
