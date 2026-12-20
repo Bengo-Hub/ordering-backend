@@ -18,7 +18,7 @@ This document provides detailed integration information for all external service
 | **Notifications Service** | REST + Events | ✅ Implemented | `internal/platform/notifications/client.go`, local module |
 | **Inventory Service** | REST + Events | ✅ Implemented | `internal/platform/inventory/client.go` (inventory-api MVP live with 8 endpoints) |
 | **POS Service** | Events + S2S REST | ✅ Implemented | Online order handoff to the KDS (`ordering.order.confirmed`, `awaiting_acceptance`, `status.changed`), kitchen status back (`pos.online_order.preparing`, `pos.kds.order.ready`, `pos.online_order.collected`), catalog sync, `/s2s/orders` |
-| **Google Business Profile** | OAuth + REST + Pub/Sub push | ✅ Implemented, waiting on Google | `internal/modules/googlebusiness/`. The review link works today. Reading and replying to reviews and new-review pushes need Google's API approval; pushes are off until the three `GOOGLE_GBP_PUBSUB_*` values are set |
+| **Google Business Profile** | Review link only (S2S read, cached) | Moved to MarketFlow on 20 December 2026. Ordering reads the review link from its own config or auth-api; a one-off export for MarketFlow stays until 10 January 2027 |
 | **NATS JetStream** | Events | ✅ Implemented | Publisher and subscriber in `internal/platform/events/` |
 | **Redis** | Cache | ✅ Implemented | `internal/platform/cache/redis.go` |
 | **PostgreSQL** | Database | ✅ Implemented | Ent ORM with **versioned Atlas migrations** at startup (`schema.WithDir(migrate.Dir)`) |
@@ -38,7 +38,7 @@ This document provides detailed integration information for all external service
 - Event publisher for payment events (initiated, completed, failed)
 - Event publisher for catalog sync (for POS integration)
 - Online order handoff to the POS KDS and kitchen status back to ordering
-- Google Business Profile: review link, reviews and replies, new-review pushes (`ordering.google_review.received`)
+- Google Business Profile: review link only (the connection moved to MarketFlow, 20 December 2026)
 
 **Platform Clients:**
 - `internal/platform/treasury/client.go` - Treasury service REST client
@@ -64,7 +64,6 @@ This document provides detailed integration information for all external service
 - `ordering.payment.initiated`, `ordering.payment.completed`, `ordering.payment.failed`
 - `ordering.loyalty.points_awarded` - Loyalty points earned
 - `ordering.catalog.updated` - Catalog changes (→ POS sync)
-- `ordering.google_review.received` - New or updated Google review (→ MarketFlow)
 
 **Events Consumed from POS** (stream `pos`): `pos.online_order.preparing`, `pos.kds.order.ready` (moves the order to ready), `pos.online_order.collected`.
 
@@ -555,119 +554,52 @@ Best-selling order still comes from pos-api sales (`/s2s` reports) and is ranked
 
 **Integration**: Handled via treasury-api, not directly
 
-### Google Business Profile (reviews)
+### Google Business Profile (moved to MarketFlow, 20 December 2026)
 
-**Purpose**: Ask customers for a Google review after an order, and let the business read and
-answer its Google reviews from the staff dashboard (`/{tenant}/dashboard/staff/integrations`).
+**Owner decision (20 December 2026)**: MarketFlow owns the Business Profile connection, because
+almost every tenant uses MarketFlow and not every tenant uses ordering. MarketFlow now holds the
+connect, the location choice, the tokens, reviews and replies, the new-review Pub/Sub push and the
+presence calls (see marketflow-api `docs/integrations/owner-setup-guide-meta-google-tiktok.md`,
+section 4j). Ordering no longer talks to Google.
 
-**One review link with SSO (7 December 2026)**: the tenant's link also lives in SSO (auth-api tenant
-metadata `google_review_url`), which the Vera chat widget and Hadia read. Connecting a Business
-Profile location sends its link there too (`PUT {AUTH_SERVICE_URL}/api/v1/s2s/{slug}/google-review`,
-`INTERNAL_SERVICE_KEY`, three tries with backoff and jitter); auth-api keeps a link a person pasted
-in SSO. When ordering has no link of its own, the order pages and order events use SSO's
-(`googlebusiness.ResolveReviewURL`, through the shared tenant cache).
+**What ordering still does**: it asks for a review after an order. The link is the tenant's
+`google_review_url`: ordering's own service-config row when one exists, otherwise auth-api's tenant
+metadata through the shared tenant cache (`googlebusiness.ResolveReviewURL`, fail-open: no link
+means no review button, never an error). MarketFlow pushes the connected location's link to auth-api
+(`PUT {AUTH_SERVICE_URL}/api/v1/s2s/{slug}/google-review`), so order pages, `ordering.order.completed`
+and `ordering.order.delivered` (`google_review_url`) keep working with no call to MarketFlow. The
+public lookup `GET /{tenant}/integrations/google/review-url` stays.
 
-**Business Profile for other services (8 December 2026)**: MarketFlow reads the connected profile
-through ordering, which keeps the Google tokens. Shared `INTERNAL_SERVICE_KEY` as `X-API-Key`;
-`{tenant}` is the slug or id.
+**Removed on 20 December 2026**: the staff integrations page connect, the `/{tenant}/admin/integrations/google/*`
+routes, `GET /api/v1/integrations/google/callback`, `POST /api/v1/integrations/google/pubsub`, the
+`/api/v1/s2s/{tenant}/google/*` routes MarketFlow used, the platform Google client page
+(`/api/v1/admin/google-client`) and the `ordering.google_review.received` event (nothing consumed it;
+MarketFlow publishes `marketflow.gbp_review.received` instead).
 
-| Route | Answer |
-|---|---|
-| `GET /api/v1/s2s/{tenant}/google/status` | `{configured, connected, status, place_id, location_id, location_name, review_url}` |
-| `GET /api/v1/s2s/{tenant}/google/reviews?since=<RFC3339>&page_token=` | `{reviews:[{id, stars, text, author_name, create_time, update_time, reply:{comment, update_time} or null}], next_page_token, total, average_rating}`, newest change first; paging stops once `since` is passed |
-| `PUT /api/v1/s2s/{tenant}/google/reviews/{reviewId}/reply` `{comment}` | `{status:"replied"}` |
-| `GET /api/v1/s2s/{tenant}/google/location` | Business Information `Location`: `name, title, profile.description, regularHours.periods[{openDay, openTime{hours,minutes}, closeDay, closeTime}], phoneNumbers{primaryPhone, additionalPhones}, websiteUri, metadata{placeId, mapsUri, newReviewUri}` |
-| `PATCH /api/v1/s2s/{tenant}/google/location` `{description?, regular_hours?, primary_phone?, website_uri?, special_hours?:[{date, closed, open, close}], services?:[{name, description}]}` | the updated `Location`. Only these fields; ordering builds the `updateMask`, and keeps the profile's other phone numbers (Google needs the whole `phoneNumbers` object). Special hours replace the same dates and services are added by name; everything else on the profile stays. Since 16 December 2026 the `Location` also carries `specialHours, categories, serviceItems, openInfo` and the metadata flags `hasGoogleUpdated, hasPendingEdits, canModifyServiceList, hasVoiceOfMerchant` |
-| `POST /api/v1/s2s/{tenant}/google/posts` `{topic_type, summary, media_url, cta{action_type, url}, offer{coupon, redeem_url, terms}, event{title, start, end}}` | 201 with Google's `LocalPost` (`name, topicType, summary, searchUrl, state, createTime, ...`). Topic types STANDARD, OFFER and EVENT; Google allows no product posts through the API; start and end are dates or RFC 3339 times |
-| `GET /api/v1/s2s/{tenant}/google/posts?page_token=` | `{localPosts:[LocalPost], nextPageToken}` |
-| `DELETE /api/v1/s2s/{tenant}/google/posts/{postId}` | `{status:"deleted"}` |
-| `POST /api/v1/s2s/{tenant}/google/photos` `{source_url, category, description}` | 201 with Google's `MediaItem`. The category defaults to ADDITIONAL; Google needs photos of at least 250 px on the short side and 10 KB |
-| `GET /api/v1/s2s/{tenant}/google/photos?page_token=` | `{mediaItems, totalMediaItemCount, nextPageToken}` |
-| `GET /api/v1/s2s/{tenant}/google/performance?from=&to=&metrics=` | `{from, to, metrics:{METRIC:[{date, value}]}}`. The range defaults to the last 28 days, at most 180; the default metrics are impressions by maps and search on desktop and mobile, calls, direction requests and website clicks |
-| `GET /api/v1/s2s/{tenant}/google/keywords?from=&to=&page_token=` | `{keywords:[{keyword, value, below_threshold}], next_page_token}`, the monthly search terms. `below_threshold` means Google only says the count is under `value` |
+**One-off handover**: `GET /api/v1/s2s/google-business/export`, shared `INTERNAL_SERVICE_KEY` as
+`X-API-Key`, internal network only, `Cache-Control: no-store`. It returns the Google client the
+tokens were issued to (`client_id`, `client_secret`, `redirect_url`), every connection with its
+decrypted tokens (`tenant_id`, `tenant_slug`, `account_id`, `location_id`, `place_id`,
+`location_name`, `status`, `access_token`, `refresh_token`, `expiry`, `scope`, `review_url`), the
+review links businesses pasted (`review_links`) and `skipped`, the tenants whose tokens could not be
+decrypted. MarketFlow's `cmd/gbp-import` reads it once and stores everything under its own key, so
+nobody reconnects. Nothing else calls it.
 
-Errors are `{code, error}`:
-- 400 `invalid_request`.
-- 404 `tenant_not_found`.
-- 409 `not_connected`, `no_location` or `reconnect`, each with `status`.
-- 503 `not_configured`.
-- 503 `gbp_not_approved`: the Cloud project has no Business Profile API access yet (quota 0 or API disabled). Do not retry it.
-- 502 `google_error`, after ordering's own three tries with backoff and jitter on 429 and 5xx.
+**Removal date**: the export, the `googlebusiness` module, the `google_business_connections` table
+(an Atlas drop migration) and the `GOOGLE_OAUTH_*` and `GOOGLE_GBP_PUBSUB_*` values go by
+10 January 2027, once the import has run in production. No proxy is kept in between.
 
-The staff page shows the not-approved case as a plain message too.
+**Owner checklist for the move**:
 
-**Review link (works without Google approval)**: the business pastes the review link from its
-Business Profile ("Ask for reviews") or its Place ID. `PUT /{tenant}/admin/integrations/google/review-link`
-with `{"value": "..."}` stores it in the tenant service-config key `google_review_url`. A Place ID
-becomes `https://search.google.com/local/writereview?placeid=<PLACE_ID>`; only https links on
-Google hosts are accepted. `DELETE` on the same path removes it. The customer sees "Review us on
-Google" on the order page once the order is delivered or completed (`GET /{tenant}/integrations/google/review-url`,
-public), and `ordering.order.completed` / `ordering.order.delivered` carry it as `google_review_url`
-for the order email. There is no platform-wide default link.
-
-**OAuth connection (needs the platform's Google OAuth client)**: connect, pick a location, list
-reviews (50 a page, `page_token` for more) and reply. Picking a location rewrites the review link
-from the location's Place ID. Tokens are stored AES-256-GCM encrypted (`encrypted_tokens`) under the
-key from `KeyProvider` and refreshed when they expire; when Google refuses the refresh token the
-status becomes `reconnect`. The integration is tenant-wide; the outlet header is ignored. Every
-admin route needs `ordering.config.manage` and works on the URL tenant only. The callback tenant
-comes from the signed state, and on the older tenant callback path it must match the URL tenant.
-
-**The Google client is saved in the app (16 December 2026)**: a platform owner enters it under
-Platform, Google Business (`GET` and `PUT /api/v1/admin/google-client`, platform owner only). It is
-kept in the platform service-config rows `google_business_client_id`, `google_business_client_secret`
-(encrypted) and `google_business_redirect_url`, and takes effect within 30 seconds. The secret is
-never returned; leaving it empty keeps the saved one for the same client ID. Saving is refused when
-the server has no real encryption key. The client must come from the Cloud project Google approved
-for the Business Profile APIs, which is not the project of our sign-in client.
-
-**Fallback configuration** (env from the `ordering-backend-secrets` Secret, used when nothing is
-saved):
-
-| Env | Value |
-|---|---|
-| `GOOGLE_OAUTH_CLIENT_ID` | OAuth client ID (Web application) |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | OAuth client secret |
-| `GOOGLE_OAUTH_REDIRECT_URL` | `https://orderingapi.codevertexafrica.com/api/v1/integrations/google/callback` |
-| `GOOGLE_FRONTEND_INTEGRATIONS_URL` | optional, default `https://ordering.codevertexafrica.com/{tenant}/dashboard/staff/integrations` |
-
-All three OAuth values must be set, in the app or the env, or the connect path stays off (`configured: false`) and the
-page offers the review link only. In Google Cloud the project needs the OAuth consent screen with
-the `https://www.googleapis.com/auth/business.manage` scope, the redirect URI above, and these APIs
-enabled: My Business Account Management API, My Business Business Information API and the
-Google My Business API (v4, reviews). Google grants Business Profile API access per project after
-an access request; until then the API calls fail with quota 0 and only the review link works.
-
-**New-review notifications (Pub/Sub push, off by default)**: rather than polling for reviews, I
-have Google post new and updated reviews to a Pub/Sub topic. A push subscription delivers them to
-`POST /api/v1/integrations/google/pubsub`. Ordering checks the Google-signed OIDC token on each
-push, reads the review with the tenant's token and publishes `ordering.google_review.received`
-for MarketFlow and the other apps. The event's aggregate is the connection. Its payload is
-`notification_type` (NEW_REVIEW or UPDATED_REVIEW), `review_name`, `location`, `location_name` and
-`place_id`. When the review can be read it also carries `review_id`, `star_rating`, `comment`,
-`reviewer_name`, `create_time`, `update_time` and `has_reply`. Picking a location points that
-Google account at the topic (`accounts/{id}/notificationSetting`). Unknown locations and other
-notification types are acknowledged and dropped. When a publish fails, the push gets a 503 and
-Pub/Sub sends it again.
-
-| Env | Value |
-|---|---|
-| `GOOGLE_GBP_PUBSUB_TOPIC` | `projects/<project>/topics/<topic>` |
-| `GOOGLE_GBP_PUBSUB_AUDIENCE` | the audience set on the push subscription, normally `https://orderingapi.codevertexafrica.com/api/v1/integrations/google/pubsub` |
-| `GOOGLE_GBP_PUBSUB_SERVICE_ACCOUNT` | the service account email the push subscription signs as |
-
-All three must be set; with any one missing, the endpoint answers 404 and no account is
-subscribed. Setup in the same Cloud project, once Business Profile API access is approved:
-
-1. Enable the My Business Notifications API and the Cloud Pub/Sub API.
-2. Create the topic. Grant `mybusiness-api-pubsub@system.gserviceaccount.com` the Pub/Sub
-   Publisher role on it, so Google can post to it.
-3. Create a service account for the push (no keys needed). Create a push subscription on the
-   topic with the endpoint URL above, authentication on, that service account, and the endpoint
-   URL as the audience.
-4. Set the three env values in `ordering-backend-secrets` and restart ordering-backend.
-5. Re-pick the location on each connected business's integrations page (or pick it for the first
-   time) so its account is subscribed.
+1. In Google Cloud project 8045456297, on the Business Profile Web client, add MarketFlow's redirect
+   URI `https://marketflowapi.codevertexafrica.com/api/v1/integrations/google-business/callback`.
+   Keep ordering's redirect until 10 January 2027.
+2. Point the Pub/Sub push subscription at
+   `https://marketflowapi.codevertexafrica.com/api/v1/integrations/google-business/pubsub` with the
+   same audience URL and push service account, and save the topic, audience and service account in
+   MarketFlow (Platform, Providers, `google_business`/`oauth`).
+3. Run MarketFlow's `gbp-import` once (dry run first). It reads the export above.
+4. After the import, remove ordering's `GOOGLE_GBP_PUBSUB_*` values; the rest goes on the removal date.
 
 ### Self-Hosted Routing (Valhalla + TileServer-GL)
 

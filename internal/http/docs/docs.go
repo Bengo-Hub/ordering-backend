@@ -1447,275 +1447,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/{tenant}/admin/integrations/google/connect": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "Begin Google Business Profile connect",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/handlers.ErrorResponse"
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "Disconnect Google Business Profile",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/{tenant}/admin/integrations/google/location": {
-            "put": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "Select Google Business location",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Location selection",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/googlebusiness.selectLocationRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/handlers.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/{tenant}/admin/integrations/google/locations": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "List Google Business locations",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/handlers.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/{tenant}/admin/integrations/google/reviews": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "List Google reviews",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/handlers.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/{tenant}/admin/integrations/google/reviews/{reviewId}/reply": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "Reply to a Google review",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Review ID",
-                        "name": "reviewId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Reply comment",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/googlebusiness.replyRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/handlers.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/{tenant}/admin/integrations/google/status": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "Google Business Profile status",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/googlebusiness.StatusResult"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/{tenant}/analytics/dashboards": {
             "get": {
                 "produces": [
@@ -2194,40 +1925,6 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/compliance.DataSubjectRequest"
                         }
-                    }
-                }
-            }
-        },
-        "/api/v1/{tenant}/integrations/google/callback": {
-            "get": {
-                "tags": [
-                    "Integrations"
-                ],
-                "summary": "Google Business Profile OAuth callback",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant slug or ID",
-                        "name": "tenant",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Authorization code",
-                        "name": "code",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Signed state",
-                        "name": "state",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "302": {
-                        "description": "Found"
                     }
                 }
             }
@@ -3401,6 +3098,65 @@ const docTemplate = `{
                 }
             }
         },
+        "/guest/account": {
+            "post": {
+                "description": "Step 1 (no email_code) emails a sign-up code to the order's email. Step 2 (password and email_code) creates the customer account in auth-api. Only the checkout session that placed the order may call it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Checkout"
+                ],
+                "summary": "Create an account from a guest order",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant slug",
+                        "name": "tenant",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Order, session, and for step 2 password and code",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/orderinghandler.GuestAccountRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/orderinghandler.GuestAccountResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/healthz": {
             "get": {
                 "description": "Returns OK when the API process is healthy.",
@@ -3423,7 +3179,7 @@ const docTemplate = `{
         },
         "/integrations/google/review-url": {
             "get": {
-                "description": "Public lookup of the tenant's \"Review us on Google\" deep link from service config. Returns an empty string when not configured.",
+                "description": "Public lookup of the tenant's \"Review us on Google\" link. Returns an empty string when not set.",
                 "produces": [
                     "application/json"
                 ],
@@ -4991,6 +4747,25 @@ const docTemplate = `{
                 }
             }
         },
+        "/s2s/google-business/export": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "GoogleBusiness"
+                ],
+                "summary": "Business Profile handover to MarketFlow (service key)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/googlebusiness.Export"
+                        }
+                    }
+                }
+            }
+        },
         "/status": {
             "get": {
                 "description": "Checks connectivity to Postgres, Redis, and NATS (if configured).",
@@ -6106,7 +5881,20 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "placeholder_names": {
+                    "description": "PlaceholderNames are the names a guest may not check out under (\"customer\", \"test\"),\nlower case. The storefront checks them inline; guest checkout checks them again.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "policy_owner": {
+                    "type": "string"
+                },
                 "primary_color": {
+                    "type": "string"
+                },
+                "privacy_url": {
                     "type": "string"
                 },
                 "secondary_color": {
@@ -6122,6 +5910,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "tagline": {
+                    "type": "string"
+                },
+                "terms_url": {
+                    "description": "TermsURL and PrivacyURL are the policies the checkout line points at: the business's own\n(auth-api tenant metadata terms_url / privacy_url) first, Codevertex's general ones as the\nfallback. PolicyOwner says whose they are (\"tenant\" when the business set either link).",
                     "type": "string"
                 },
                 "use_case": {
@@ -6329,44 +6121,108 @@ const docTemplate = `{
                 }
             }
         },
-        "googlebusiness.StatusResult": {
+        "googlebusiness.Export": {
             "type": "object",
             "properties": {
-                "configured": {
-                    "type": "boolean"
+                "client": {
+                    "$ref": "#/definitions/googlebusiness.ExportClient"
                 },
-                "connected": {
-                    "type": "boolean"
+                "connections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/googlebusiness.ExportConnection"
+                    }
+                },
+                "review_links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/googlebusiness.ExportReviewLink"
+                    }
+                },
+                "skipped": {
+                    "description": "Skipped names connections whose tokens could not be read, so they are reconnected by hand.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "googlebusiness.ExportClient": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "client_secret": {
+                    "type": "string"
+                },
+                "redirect_url": {
+                    "type": "string"
+                }
+            }
+        },
+        "googlebusiness.ExportConnection": {
+            "type": "object",
+            "properties": {
+                "access_token": {
+                    "type": "string"
+                },
+                "account_id": {
+                    "type": "string"
+                },
+                "connected_at": {
+                    "type": "string"
+                },
+                "connected_by": {
+                    "type": "string"
+                },
+                "expiry": {
+                    "type": "string"
+                },
+                "location_id": {
+                    "description": "accounts/{a}/locations/{l}, \"\" before a location was chosen",
+                    "type": "string"
                 },
                 "location_name": {
                     "type": "string"
                 },
+                "outlet_id": {
+                    "type": "string"
+                },
                 "place_id": {
+                    "type": "string"
+                },
+                "refresh_token": {
+                    "type": "string"
+                },
+                "review_url": {
+                    "type": "string"
+                },
+                "scope": {
                     "type": "string"
                 },
                 "status": {
                     "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_slug": {
+                    "type": "string"
                 }
             }
         },
-        "googlebusiness.replyRequest": {
+        "googlebusiness.ExportReviewLink": {
             "type": "object",
             "properties": {
-                "comment": {
-                    "type": "string"
-                }
-            }
-        },
-        "googlebusiness.selectLocationRequest": {
-            "type": "object",
-            "properties": {
-                "display_name": {
+                "review_url": {
                     "type": "string"
                 },
-                "location_name": {
+                "tenant_id": {
                     "type": "string"
                 },
-                "place_id": {
+                "tenant_slug": {
                     "type": "string"
                 }
             }
@@ -8069,6 +7925,24 @@ const docTemplate = `{
                 }
             }
         },
+        "orderinghandler.CheckoutConsentDTO": {
+            "type": "object",
+            "properties": {
+                "policyOwner": {
+                    "description": "\"tenant\" | \"codevertex\"",
+                    "type": "string"
+                },
+                "privacyUrl": {
+                    "type": "string"
+                },
+                "termsUrl": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "orderinghandler.CheckoutRequestDTO": {
             "type": "object",
             "properties": {
@@ -8077,6 +7951,14 @@ const docTemplate = `{
                 },
                 "channel": {
                     "type": "string"
+                },
+                "consent": {
+                    "description": "Consent is the terms line shown above Place order; placing the order accepts it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/orderinghandler.CheckoutConsentDTO"
+                        }
+                    ]
                 },
                 "deliveryAddress": {
                     "type": "string"
@@ -8229,11 +8111,47 @@ const docTemplate = `{
                 }
             }
         },
+        "orderinghandler.GuestAccountRequest": {
+            "type": "object",
+            "properties": {
+                "email_code": {
+                    "type": "string"
+                },
+                "order_id": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "orderinghandler.GuestAccountResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "orderinghandler.GuestCheckoutRequestDTO": {
             "type": "object",
             "properties": {
                 "channel": {
                     "type": "string"
+                },
+                "consent": {
+                    "description": "Consent is the terms line shown above Place order; placing the order accepts it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/orderinghandler.CheckoutConsentDTO"
+                        }
+                    ]
                 },
                 "contactEmail": {
                     "type": "string"
@@ -8709,6 +8627,10 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "placement": {
+                    "description": "Placement is set on the manual M-Pesa option only, from the tenant's payment ladder:\n\"standalone\" shows it as a checkout option, \"ladder\" offers it only after an online payment\nfailed or timed out.",
+                    "type": "string"
+                },
                 "reason": {
                     "type": "string"
                 },
@@ -8792,6 +8714,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/paymentshandler.PaymentGatewayResponse"
                     }
+                },
+                "payment_options": {
+                    "description": "PaymentOptions is treasury's payment ladder for the checkout (context ordering); nil when\ntreasury has never answered for this tenant, and the checkout keeps its default order.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/treasury.PaymentOptions"
+                        }
+                    ]
                 },
                 "saved_methods": {
                     "type": "array",
@@ -9018,6 +8948,44 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "sku": {
+                    "type": "string"
+                }
+            }
+        },
+        "treasury.PaymentOptions": {
+            "type": "object",
+            "properties": {
+                "context": {
+                    "type": "string"
+                },
+                "ladder": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "payhero_methods": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "primary": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "standalone": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "version": {
                     "type": "string"
                 }
             }

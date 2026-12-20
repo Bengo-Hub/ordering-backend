@@ -107,15 +107,16 @@ func tenantExportHandler(db *sql.DB, internalKey string) http.Handler {
 	return tenantexport.Handler(db, tenantexport.Options{Service: "ordering", InternalKey: internalKey})
 }
 
-// googleS2SRouter is the Business Profile for other services behind the shared service key; nil
-// without a key, so it is never reachable unauthenticated.
-func googleS2SRouter(h *googlebusinesshandler.Handler, internalKey string) http.Handler {
+// googleExportRouter is the one-off Business Profile handover MarketFlow's gbp-import reads,
+// behind the shared service key; nil without a key, so it is never reachable unauthenticated.
+// It goes with the module by 10 January 2027.
+func googleExportRouter(h *googlebusinesshandler.Handler, internalKey string) http.Handler {
 	if internalKey == "" || h == nil {
 		return nil
 	}
 	r := chi.NewRouter()
 	r.Use(httpware.RequireServiceKey(internalKey))
-	h.RegisterS2S(r)
+	h.RegisterExport(r)
 	return r
 }
 
@@ -262,8 +263,9 @@ func New(ctx context.Context) (*App, error) {
 	// Read-only use-case configuration handler (tenant + per-outlet use_case).
 	useCaseHandler := confighandler.NewUseCaseHandler(ormClient, log)
 
-	// Google Business Profile integration (reviews + connect). INERT until the operator
-	// sets GOOGLE_OAUTH_CLIENT_ID/SECRET/REDIRECT_URL — IsConfigured() gates every endpoint.
+	// Google Business Profile: MarketFlow owns the connection since 20 December 2026. What is
+	// left here reads the saved connections and Google client for the one-off export to
+	// MarketFlow (and the review link fallback); it all goes by 10 January 2027.
 	googleOAuthCfg := googlebusiness.NewOAuthConfig(
 		cfg.Google.OAuthClientID,
 		cfg.Google.OAuthClientSecret,
@@ -275,21 +277,9 @@ func New(ctx context.Context) (*App, error) {
 	encryptionKeyProvider := googlebusiness.NewKeyProvider(ormClient)
 	googleBusinessSvc := googlebusiness.NewService(ormClient, googleOAuthCfg, cfg.Google.FrontendIntegrationsURL, log, encryptionKeyProvider).WithSSO(ssoReviewLink)
 	googleBusinessHandler := googlebusinesshandler.NewHandler(log, googleBusinessSvc)
-	// New-review pushes need the topic, the push audience and the push service account; a
-	// partial setup keeps them off so Google is never pointed at an endpoint that refuses it.
-	if pushVerifier := googlebusiness.NewPushVerifier(cfg.Google.PubSubAudience, cfg.Google.PubSubServiceAccount); pushVerifier != nil && cfg.Google.PubSubTopic != "" {
-		googleBusinessSvc.WithPubSub(cfg.Google.PubSubTopic)
-		googleBusinessHandler.WithPushVerifier(pushVerifier)
-		log.Info("app: google review notifications on")
-	}
 
 	// Platform-owner credential-encryption key management (GET/PUT /admin/encryption-key).
 	encryptionKeyHandler := confighandler.NewEncryptionKeyHandler(ormClient, encryptionKeyProvider, log)
-	if googleOAuthCfg.IsConfigured() {
-		log.Info("app: Google Business Profile integration enabled")
-	} else {
-		log.Info("app: Google Business Profile integration inert (GOOGLE_OAUTH_* not set)")
-	}
 
 	// Initialize cache service for catalog read caching
 	// Shared cache-aside (single-flight misses, size guard) for catalog/banner/marketplace reads.
@@ -492,13 +482,6 @@ func New(ctx context.Context) (*App, error) {
 
 		// Wire event publisher to order service for publishing order events
 		orderSvc.SetEventPublisher(eventPublisher)
-		if eventPublisher != nil {
-			pub := eventPublisher
-			googleBusinessSvc.SetReviewNotifier(func(ctx context.Context, tenantID, connectionID uuid.UUID, data map[string]any) error {
-				return pub.Publish(ctx, "ordering.google_review.received",
-					events.NewEvent("ordering.google_review.received", connectionID, tenantID, data))
-			})
-		}
 
 		if js != nil {
 			// Subscribe to auth-service events for user sync (JetStream durable consumers)
@@ -654,8 +637,8 @@ func New(ctx context.Context) (*App, error) {
 		// an empty key refuses every call.
 		httpware.RequireServiceKey(cfg.Auth.AuthServiceAPIKey)(
 			http.HandlerFunc(orderinghandler.NewCRMLinksHandler(orderinghandler.NewEntCRMLinkStore(ormClient), log).Referenced)),
-		// MarketFlow reads the Business Profile through ordering (status, reviews, replies).
-		googleS2SRouter(googleBusinessHandler, cfg.Auth.AuthServiceAPIKey))
+		// The one-off Business Profile handover to MarketFlow (owner, 20 December 2026).
+		googleExportRouter(googleBusinessHandler, cfg.Auth.AuthServiceAPIKey))
 
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.HTTP.Host, cfg.HTTP.Port),

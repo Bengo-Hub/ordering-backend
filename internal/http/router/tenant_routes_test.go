@@ -10,19 +10,17 @@ import (
 
 	analyticshandler "github.com/bengobox/ordering-backend/internal/http/handlers/analytics"
 	compliancehandler "github.com/bengobox/ordering-backend/internal/http/handlers/compliance"
-	googlebusinesshandler "github.com/bengobox/ordering-backend/internal/http/handlers/googlebusiness"
 )
 
 // TestTenantHandlersMountOnce guards the paths the admin pages call. These handlers are
 // registered on the tenant group that router.go already mounts at /api/v1/{tenant}; when they
 // added their own /{tenant} prefix the real paths became /api/v1/{tenant}/{tenant}/... and every
-// analytics, compliance and Google Business call from the frontend got a 404.
+// analytics and compliance call from the frontend got a 404 (Google Business moved to MarketFlow).
 func TestTenantHandlersMountOnce(t *testing.T) {
 	r := chi.NewRouter()
 	r.Route("/api/v1/{tenant}", func(tenant chi.Router) {
 		analyticshandler.NewHandler(zap.NewNop(), nil).Register(tenant, nil)
 		compliancehandler.NewHandler(zap.NewNop(), nil).Register(tenant, nil)
-		googlebusinesshandler.NewHandler(zap.NewNop(), nil).Register(tenant, nil)
 	})
 
 	routes := map[string]bool{}
@@ -39,8 +37,6 @@ func TestTenantHandlersMountOnce(t *testing.T) {
 		"GET /api/v1/{tenant}/analytics/status",
 		"GET /api/v1/{tenant}/compliance/data-subject-requests",
 		"POST /api/v1/{tenant}/compliance/data-export",
-		"GET /api/v1/{tenant}/admin/integrations/google/status",
-		"GET /api/v1/{tenant}/integrations/google/callback",
 	} {
 		if !routes[want] {
 			t.Errorf("missing route %s", want)

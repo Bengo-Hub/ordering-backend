@@ -133,10 +133,10 @@ func New(
 	if crmLinks != nil {
 		r.Get("/api/v1/s2s/{tenant}/crm-links/{contactID}", crmLinks.ServeHTTP)
 	}
-	// The Business Profile for MarketFlow (status, reviews, replies); already behind the
-	// service key. Ordering keeps the Google tokens.
+	// The one-off Business Profile handover to MarketFlow; already behind the service key. A
+	// static path, so it wins over the /api/v1/s2s/{tenant} routes.
 	if googleS2S != nil {
-		r.Mount("/api/v1/s2s/{tenant}/google", googleS2S)
+		r.Mount("/api/v1/s2s/google-business", googleS2S)
 	}
 	r.Get("/v1/docs/*", handlers.SwaggerUI)
 
@@ -208,14 +208,6 @@ func New(
 				v1.Get("/marketplace/deals", marketplaceHandler.ListDeals)
 			}
 
-			// Google Business Profile OAuth callback (public). Google needs one fixed redirect
-			// URI for every tenant, so this sits outside /{tenant}; the signed state names the
-			// tenant. Register https://<ordering api host>/api/v1/integrations/google/callback
-			// on the Google OAuth client and as GOOGLE_OAUTH_REDIRECT_URL.
-			if googleBusinessHandler != nil {
-				googleBusinessHandler.RegisterPublicCallback(v1)
-			}
-
 			// Tenant-scoped routes
 			v1.Route("/{tenant}", func(tenant chi.Router) {
 				// The URL names the tenant on every /{tenant} route. Client tenant headers are dropped
@@ -244,11 +236,9 @@ func New(
 							isPublicCatalog := strings.Contains(path, "/catalog") &&
 								!strings.Contains(path, "/catalog/admin") &&
 								r.Method == http.MethodGet
-							// Public Google endpoints: the OAuth callback (Google redirects here,
-							// state-signed) and the review-url deep-link lookup. Admin Google
-							// endpoints live under /admin/integrations/google and DO require auth.
-							isPublicGoogle := strings.Contains(path, "/integrations/google/callback") ||
-								strings.Contains(path, "/integrations/google/review-url")
+							// The public review-url deep-link lookup (the Business Profile
+							// connection itself moved to MarketFlow on 20 December 2026).
+							isPublicGoogle := strings.Contains(path, "/integrations/google/review-url")
 							// The checkout's payment options (GET /payment-methods only; saved-card
 							// routes below it stay signed in). The route signs in optionally.
 							isPublicPaymentOptions := r.Method == http.MethodGet &&
@@ -497,12 +487,8 @@ func New(
 							Get("/admin/use-case", useCaseHandler.GetUseCaseConfig)
 					}
 
-					// Google Business Profile integration (admin connect/reviews + public callback).
-					// Safe when OAuth env is unset: endpoints return 503 "not configured".
-					if googleBusinessHandler != nil && authenticator != nil {
-						googleBusinessHandler.Register(ord, authenticator)
-						googleBusinessHandler.RegisterPlatform(ord, authenticator)
-					}
+					// Google Business Profile moved to MarketFlow (owner, 20 December 2026); only
+					// the service-key export above is left.
 
 					// Webhook routes (no auth required - use signature verification)
 					if paymentWebhookHandler != nil {

@@ -32,6 +32,13 @@ const (
 // ErrNoEncryptionKey refuses to store the secret while only the development key exists.
 var ErrNoEncryptionKey = errors.New("set the credential encryption key first, then save the Google client")
 
+// ErrInvalidInput is a request the caller can fix; the message says what.
+var ErrInvalidInput = errors.New("invalid input")
+
+func invalid(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidInput, fmt.Sprintf(format, a...))
+}
+
 type platformClient struct {
 	mu     sync.Mutex
 	cfg    OAuthConfig

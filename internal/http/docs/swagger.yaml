@@ -486,7 +486,18 @@ definitions:
         type: string
       name:
         type: string
+      placeholder_names:
+        description: |-
+          PlaceholderNames are the names a guest may not check out under ("customer", "test"),
+          lower case. The storefront checks them inline; guest checkout checks them again.
+        items:
+          type: string
+        type: array
+      policy_owner:
+        type: string
       primary_color:
+        type: string
+      privacy_url:
         type: string
       secondary_color:
         type: string
@@ -497,6 +508,12 @@ definitions:
       support_phone:
         type: string
       tagline:
+        type: string
+      terms_url:
+        description: |-
+          TermsURL and PrivacyURL are the policies the checkout line points at: the business's own
+          (auth-api tenant metadata terms_url / privacy_url) first, Codevertex's general ones as the
+          fallback. PolicyOwner says whose they are ("tenant" when the business set either link).
         type: string
       use_case:
         description: |-
@@ -644,31 +661,75 @@ definitions:
       status:
         $ref: '#/definitions/fulfilment.AssignmentStatus'
     type: object
-  googlebusiness.StatusResult:
+  googlebusiness.Export:
     properties:
-      configured:
-        type: boolean
-      connected:
-        type: boolean
+      client:
+        $ref: '#/definitions/googlebusiness.ExportClient'
+      connections:
+        items:
+          $ref: '#/definitions/googlebusiness.ExportConnection'
+        type: array
+      review_links:
+        items:
+          $ref: '#/definitions/googlebusiness.ExportReviewLink'
+        type: array
+      skipped:
+        description: Skipped names connections whose tokens could not be read, so
+          they are reconnected by hand.
+        items:
+          type: string
+        type: array
+    type: object
+  googlebusiness.ExportClient:
+    properties:
+      client_id:
+        type: string
+      client_secret:
+        type: string
+      redirect_url:
+        type: string
+    type: object
+  googlebusiness.ExportConnection:
+    properties:
+      access_token:
+        type: string
+      account_id:
+        type: string
+      connected_at:
+        type: string
+      connected_by:
+        type: string
+      expiry:
+        type: string
+      location_id:
+        description: accounts/{a}/locations/{l}, "" before a location was chosen
+        type: string
       location_name:
         type: string
+      outlet_id:
+        type: string
       place_id:
+        type: string
+      refresh_token:
+        type: string
+      review_url:
+        type: string
+      scope:
         type: string
       status:
         type: string
-    type: object
-  googlebusiness.replyRequest:
-    properties:
-      comment:
+      tenant_id:
+        type: string
+      tenant_slug:
         type: string
     type: object
-  googlebusiness.selectLocationRequest:
+  googlebusiness.ExportReviewLink:
     properties:
-      display_name:
+      review_url:
         type: string
-      location_name:
+      tenant_id:
         type: string
-      place_id:
+      tenant_slug:
         type: string
     type: object
   handlers.ErrorResponse:
@@ -1868,12 +1929,29 @@ definitions:
       priceAdjustment:
         type: number
     type: object
+  orderinghandler.CheckoutConsentDTO:
+    properties:
+      policyOwner:
+        description: '"tenant" | "codevertex"'
+        type: string
+      privacyUrl:
+        type: string
+      termsUrl:
+        type: string
+      version:
+        type: string
+    type: object
   orderinghandler.CheckoutRequestDTO:
     properties:
       cartId:
         type: string
       channel:
         type: string
+      consent:
+        allOf:
+        - $ref: '#/definitions/orderinghandler.CheckoutConsentDTO'
+        description: Consent is the terms line shown above Place order; placing the
+          order accepts it.
       deliveryAddress:
         type: string
       deliveryAddressId:
@@ -1979,10 +2057,33 @@ definitions:
       scheduledAt:
         type: string
     type: object
+  orderinghandler.GuestAccountRequest:
+    properties:
+      email_code:
+        type: string
+      order_id:
+        type: string
+      password:
+        type: string
+      session_id:
+        type: string
+    type: object
+  orderinghandler.GuestAccountResponse:
+    properties:
+      message:
+        type: string
+      status:
+        type: string
+    type: object
   orderinghandler.GuestCheckoutRequestDTO:
     properties:
       channel:
         type: string
+      consent:
+        allOf:
+        - $ref: '#/definitions/orderinghandler.CheckoutConsentDTO'
+        description: Consent is the terms line shown above Place order; placing the
+          order accepts it.
       contactEmail:
         type: string
       contactName:
@@ -2303,6 +2404,12 @@ definitions:
         type: object
       name:
         type: string
+      placement:
+        description: |-
+          Placement is set on the manual M-Pesa option only, from the tenant's payment ladder:
+          "standalone" shows it as a checkout option, "ladder" offers it only after an online payment
+          failed or timed out.
+        type: string
       reason:
         type: string
       type:
@@ -2358,6 +2465,12 @@ definitions:
         items:
           $ref: '#/definitions/paymentshandler.PaymentGatewayResponse'
         type: array
+      payment_options:
+        allOf:
+        - $ref: '#/definitions/treasury.PaymentOptions'
+        description: |-
+          PaymentOptions is treasury's payment ladder for the checkout (context ordering); nil when
+          treasury has never answered for this tenant, and the checkout keeps its default order.
       saved_methods:
         items:
           $ref: '#/definitions/paymentshandler.PaymentMethodResponse'
@@ -2516,6 +2629,31 @@ definitions:
       revenue:
         type: number
       sku:
+        type: string
+    type: object
+  treasury.PaymentOptions:
+    properties:
+      context:
+        type: string
+      ladder:
+        items:
+          type: string
+        type: array
+      payhero_methods:
+        items:
+          type: string
+        type: array
+      primary:
+        items:
+          type: string
+        type: array
+      source:
+        type: string
+      standalone:
+        items:
+          type: string
+        type: array
+      version:
         type: string
     type: object
 info:
@@ -3580,182 +3718,6 @@ paths:
       summary: Get use-case configuration
       tags:
       - Configuration
-  /api/v1/{tenant}/admin/integrations/google/connect:
-    delete:
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Disconnect Google Business Profile
-      tags:
-      - Integrations
-    get:
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/handlers.ErrorResponse'
-      summary: Begin Google Business Profile connect
-      tags:
-      - Integrations
-  /api/v1/{tenant}/admin/integrations/google/location:
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      - description: Location selection
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/googlebusiness.selectLocationRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/handlers.ErrorResponse'
-      summary: Select Google Business location
-      tags:
-      - Integrations
-  /api/v1/{tenant}/admin/integrations/google/locations:
-    get:
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/handlers.ErrorResponse'
-      summary: List Google Business locations
-      tags:
-      - Integrations
-  /api/v1/{tenant}/admin/integrations/google/reviews:
-    get:
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/handlers.ErrorResponse'
-      summary: List Google reviews
-      tags:
-      - Integrations
-  /api/v1/{tenant}/admin/integrations/google/reviews/{reviewId}/reply:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      - description: Review ID
-        in: path
-        name: reviewId
-        required: true
-        type: string
-      - description: Reply comment
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/googlebusiness.replyRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/handlers.ErrorResponse'
-      summary: Reply to a Google review
-      tags:
-      - Integrations
-  /api/v1/{tenant}/admin/integrations/google/status:
-    get:
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/googlebusiness.StatusResult'
-      summary: Google Business Profile status
-      tags:
-      - Integrations
   /api/v1/{tenant}/analytics/dashboards:
     get:
       parameters:
@@ -4072,28 +4034,6 @@ paths:
       summary: Get data subject request
       tags:
       - Compliance
-  /api/v1/{tenant}/integrations/google/callback:
-    get:
-      parameters:
-      - description: Tenant slug or ID
-        in: path
-        name: tenant
-        required: true
-        type: string
-      - description: Authorization code
-        in: query
-        name: code
-        type: string
-      - description: Signed state
-        in: query
-        name: state
-        type: string
-      responses:
-        "302":
-          description: Found
-      summary: Google Business Profile OAuth callback
-      tags:
-      - Integrations
   /api/v1/{tenant}/orders/{orderId}/delivery/create-task:
     post:
       consumes:
@@ -4927,6 +4867,47 @@ paths:
       summary: List customer order summaries
       tags:
       - Customers
+  /guest/account:
+    post:
+      consumes:
+      - application/json
+      description: Step 1 (no email_code) emails a sign-up code to the order's email.
+        Step 2 (password and email_code) creates the customer account in auth-api.
+        Only the checkout session that placed the order may call it.
+      parameters:
+      - description: Tenant slug
+        in: path
+        name: tenant
+        required: true
+        type: string
+      - description: Order, session, and for step 2 password and code
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/orderinghandler.GuestAccountRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/orderinghandler.GuestAccountResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+      summary: Create an account from a guest order
+      tags:
+      - Checkout
   /healthz:
     get:
       description: Returns OK when the API process is healthy.
@@ -4942,8 +4923,8 @@ paths:
       - Health
   /integrations/google/review-url:
     get:
-      description: Public lookup of the tenant's "Review us on Google" deep link from
-        service config. Returns an empty string when not configured.
+      description: Public lookup of the tenant's "Review us on Google" link. Returns
+        an empty string when not set.
       parameters:
       - description: Tenant slug or ID
         in: path
@@ -5984,6 +5965,18 @@ paths:
       summary: Validate promo code
       tags:
       - Promo Codes
+  /s2s/google-business/export:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/googlebusiness.Export'
+      summary: Business Profile handover to MarketFlow (service key)
+      tags:
+      - GoogleBusiness
   /status:
     get:
       description: Checks connectivity to Postgres, Redis, and NATS (if configured).
