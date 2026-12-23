@@ -21,7 +21,6 @@ import (
 	entdataexportjob "github.com/bengobox/ordering-backend/internal/ent/dataexportjob"
 	entdatasubjectrequest "github.com/bengobox/ordering-backend/internal/ent/datasubjectrequest"
 	entdeliverywindow "github.com/bengobox/ordering-backend/internal/ent/deliverywindow"
-	entgooglebusinessconnection "github.com/bengobox/ordering-backend/internal/ent/googlebusinessconnection"
 	entgrouporder "github.com/bengobox/ordering-backend/internal/ent/grouporder"
 	entgroupparticipant "github.com/bengobox/ordering-backend/internal/ent/groupparticipant"
 	entloyaltyaccount "github.com/bengobox/ordering-backend/internal/ent/loyaltyaccount"
@@ -363,9 +362,6 @@ func (c *PurgeConsumer) purgeTenant(ctx context.Context, tenantID uuid.UUID) err
 		}},
 		{"audit_logs", func() (int, error) {
 			return tx.AuditLog.Delete().Where(entauditlog.TenantID(tenantID)).Exec(ctx)
-		}},
-		{"google_business_connections", func() (int, error) {
-			return tx.GoogleBusinessConnection.Delete().Where(entgooglebusinessconnection.TenantID(tenantID)).Exec(ctx)
 		}},
 		{"data_deletion_jobs", func() (int, error) {
 			return tx.DataDeletionJob.Delete().Where(entdatadeletionjob.TenantID(tenantID)).Exec(ctx)

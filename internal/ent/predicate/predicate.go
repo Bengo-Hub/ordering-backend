@@ -36,9 +36,6 @@ type DeliveryWindow func(*sql.Selector)
 // DocumentSequence is the predicate function for documentsequence builders.
 type DocumentSequence func(*sql.Selector)
 
-// GoogleBusinessConnection is the predicate function for googlebusinessconnection builders.
-type GoogleBusinessConnection func(*sql.Selector)
-
 // GroupOrder is the predicate function for grouporder builders.
 type GroupOrder func(*sql.Selector)
 

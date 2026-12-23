@@ -564,7 +564,7 @@ section 4j). Ordering no longer talks to Google.
 
 **What ordering still does**: it asks for a review after an order. The link is the tenant's
 `google_review_url`: ordering's own service-config row when one exists, otherwise auth-api's tenant
-metadata through the shared tenant cache (`googlebusiness.ResolveReviewURL`, fail-open: no link
+metadata through the shared tenant cache (`reviewlink.Resolve`, fail-open: no link
 means no review button, never an error). MarketFlow pushes the connected location's link to auth-api
 (`PUT {AUTH_SERVICE_URL}/api/v1/s2s/{slug}/google-review`), so order pages, `ordering.order.completed`
 and `ordering.order.delivered` (`google_review_url`) keep working with no call to MarketFlow. The
@@ -576,30 +576,36 @@ routes, `GET /api/v1/integrations/google/callback`, `POST /api/v1/integrations/g
 (`/api/v1/admin/google-client`) and the `ordering.google_review.received` event (nothing consumed it;
 MarketFlow publishes `marketflow.gbp_review.received` instead).
 
-**One-off handover**: `GET /api/v1/s2s/google-business/export`, shared `INTERNAL_SERVICE_KEY` as
-`X-API-Key`, internal network only, `Cache-Control: no-store`. It returns the Google client the
-tokens were issued to (`client_id`, `client_secret`, `redirect_url`), every connection with its
-decrypted tokens (`tenant_id`, `tenant_slug`, `account_id`, `location_id`, `place_id`,
-`location_name`, `status`, `access_token`, `refresh_token`, `expiry`, `scope`, `review_url`), the
-review links businesses pasted (`review_links`) and `skipped`, the tenants whose tokens could not be
-decrypted. MarketFlow's `cmd/gbp-import` reads it once and stores everything under its own key, so
-nobody reconnects. Nothing else calls it.
+**One-off handover (done 20 December 2026)**: MarketFlow's `cmd/gbp-import` read ordering's
+export (`GET /api/v1/s2s/google-business/export`) once in production: no connections and three
+pasted review links (urban-loft, codevertex-demo, alpha-china-market), nothing skipped. Ordering
+never held a Google client, so no tenant could connect here after that.
 
-**Removal date**: the export, the `googlebusiness` module, the `google_business_connections` table
-(an Atlas drop migration) and the `GOOGLE_OAUTH_*` and `GOOGLE_GBP_PUBSUB_*` values go by
-10 January 2027, once the import has run in production. No proxy is kept in between.
+**Removed on 23 December 2026**: the export, the `googlebusiness` module (OAuth, tokens, Pub/Sub,
+client, key provider), the platform credential-encryption key endpoints
+(`/{tenant}/admin/encryption-key`, which only protected Business Profile tokens and the Google
+client secret), the `google_business_connections` ent schema and its tenant purge step, and the
+`GOOGLE_OAUTH_*`, `GOOGLE_GBP_PUBSUB_*`, `GOOGLE_TOKEN_ENCRYPTION_KEY` and
+`GOOGLE_FRONTEND_INTEGRATIONS_URL` settings. The review link code that order pages use lives in
+`internal/modules/reviewlink`. The live migrate never drops a table, so
+`20261223090000_drop_google_business_connections.sql` records the drop and production is dropped by
+hand (`DROP TABLE IF EXISTS google_business_connections;`). Checked on 23 December 2026: the
+production table has 0 rows and there is no `encryption_key` service-config row; the three pasted
+`google_review_url` rows stay, as the order pages still read them.
 
 **Owner checklist for the move**:
 
 1. In Google Cloud project 8045456297, on the Business Profile Web client, add MarketFlow's redirect
    URI `https://marketflowapi.codevertexafrica.com/api/v1/integrations/google-business/callback`.
-   Keep ordering's redirect until 10 January 2027.
+   Ordering's redirect (`https://orderingapi.codevertexafrica.com/api/v1/integrations/google/callback`)
+   is no longer served and can be removed from the client.
 2. Point the Pub/Sub push subscription at
    `https://marketflowapi.codevertexafrica.com/api/v1/integrations/google-business/pubsub` with the
    same audience URL and push service account, and save the topic, audience and service account in
    MarketFlow (Platform, Providers, `google_business`/`oauth`).
 3. Run MarketFlow's `gbp-import` once (dry run first). It reads the export above.
-4. After the import, remove ordering's `GOOGLE_GBP_PUBSUB_*` values; the rest goes on the removal date.
+4. Ordering no longer reads any `GOOGLE_*` Business Profile value, so they can be removed from its
+   deployment secrets.
 
 ### Self-Hosted Routing (Valhalla + TileServer-GL)
 

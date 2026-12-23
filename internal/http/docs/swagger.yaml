@@ -661,77 +661,6 @@ definitions:
       status:
         $ref: '#/definitions/fulfilment.AssignmentStatus'
     type: object
-  googlebusiness.Export:
-    properties:
-      client:
-        $ref: '#/definitions/googlebusiness.ExportClient'
-      connections:
-        items:
-          $ref: '#/definitions/googlebusiness.ExportConnection'
-        type: array
-      review_links:
-        items:
-          $ref: '#/definitions/googlebusiness.ExportReviewLink'
-        type: array
-      skipped:
-        description: Skipped names connections whose tokens could not be read, so
-          they are reconnected by hand.
-        items:
-          type: string
-        type: array
-    type: object
-  googlebusiness.ExportClient:
-    properties:
-      client_id:
-        type: string
-      client_secret:
-        type: string
-      redirect_url:
-        type: string
-    type: object
-  googlebusiness.ExportConnection:
-    properties:
-      access_token:
-        type: string
-      account_id:
-        type: string
-      connected_at:
-        type: string
-      connected_by:
-        type: string
-      expiry:
-        type: string
-      location_id:
-        description: accounts/{a}/locations/{l}, "" before a location was chosen
-        type: string
-      location_name:
-        type: string
-      outlet_id:
-        type: string
-      place_id:
-        type: string
-      refresh_token:
-        type: string
-      review_url:
-        type: string
-      scope:
-        type: string
-      status:
-        type: string
-      tenant_id:
-        type: string
-      tenant_slug:
-        type: string
-    type: object
-  googlebusiness.ExportReviewLink:
-    properties:
-      review_url:
-        type: string
-      tenant_id:
-        type: string
-      tenant_slug:
-        type: string
-    type: object
   handlers.ErrorResponse:
     properties:
       error:
@@ -5965,18 +5894,6 @@ paths:
       summary: Validate promo code
       tags:
       - Promo Codes
-  /s2s/google-business/export:
-    get:
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/googlebusiness.Export'
-      summary: Business Profile handover to MarketFlow (service key)
-      tags:
-      - GoogleBusiness
   /status:
     get:
       description: Checks connectivity to Postgres, Redis, and NATS (if configured).

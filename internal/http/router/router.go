@@ -20,7 +20,6 @@ import (
 	compliancehandler "github.com/bengobox/ordering-backend/internal/http/handlers/compliance"
 	confighandler "github.com/bengobox/ordering-backend/internal/http/handlers/config"
 	fulfilmenthandler "github.com/bengobox/ordering-backend/internal/http/handlers/fulfilment"
-	googlebusinesshandler "github.com/bengobox/ordering-backend/internal/http/handlers/googlebusiness"
 	identityhandler "github.com/bengobox/ordering-backend/internal/http/handlers/identity"
 	marketplacehandler "github.com/bengobox/ordering-backend/internal/http/handlers/marketplace"
 	notificationshandler "github.com/bengobox/ordering-backend/internal/http/handlers/notifications"
@@ -73,13 +72,10 @@ func New(
 	tenantSyncer *tenant.Syncer,
 	serviceConfigHandler *confighandler.ServiceConfigHandler,
 	useCaseHandler *confighandler.UseCaseHandler,
-	googleBusinessHandler *googlebusinesshandler.Handler,
-	encryptionKeyHandler *confighandler.EncryptionKeyHandler,
 	bannerHandler *promobannerhandler.Handler,
 	marketplaceHandler *marketplacehandler.Handler,
 	tenantExport http.Handler,
 	crmLinks http.Handler,
-	googleS2S http.Handler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -132,11 +128,6 @@ func New(
 	// A static prefix, so it wins over the /api/v1/{tenant} routes.
 	if crmLinks != nil {
 		r.Get("/api/v1/s2s/{tenant}/crm-links/{contactID}", crmLinks.ServeHTTP)
-	}
-	// The one-off Business Profile handover to MarketFlow; already behind the service key. A
-	// static path, so it wins over the /api/v1/s2s/{tenant} routes.
-	if googleS2S != nil {
-		r.Mount("/api/v1/s2s/google-business", googleS2S)
 	}
 	r.Get("/v1/docs/*", handlers.SwaggerUI)
 
@@ -460,17 +451,6 @@ func New(
 							adminCfg.Get("/", serviceConfigHandler.ListPlatformSettings)
 							adminCfg.Put("/{key}", serviceConfigHandler.UpsertPlatformSetting)
 						})
-
-						// PLATFORM credential-encryption key management (platform-owner ONLY).
-						// GET reports status/fingerprint; PUT rotates the DB key. The raw key
-						// is never returned. Same RequirePlatformOwner gate as service-config.
-						if encryptionKeyHandler != nil {
-							ord.Route("/admin/encryption-key", func(keyCfg chi.Router) {
-								keyCfg.Use(authenticator.RequirePlatformOwner)
-								keyCfg.Get("/", encryptionKeyHandler.GetEncryptionKey)
-								keyCfg.Put("/", encryptionKeyHandler.PutEncryptionKey)
-							})
-						}
 
 						// Tenant-scoped config (fee-config save path). GET stays read-only;
 						// PUT requires config.manage (admin/superuser bypass so tenant admins can save).

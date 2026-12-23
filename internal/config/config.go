@@ -35,36 +35,6 @@ type Config struct {
 	POS           POSConfig           `envconfig:""`
 	Superset      SupersetConfig      `envconfig:""`
 	Security      SecurityConfig      `envconfig:""`
-	Google        GoogleConfig        `envconfig:""`
-}
-
-// GoogleConfig holds the Google Business Profile (GBP) OAuth integration settings.
-// The integration stays INERT until ClientID, ClientSecret, and RedirectURL are all set;
-// when any is empty, endpoints respond 503 "Google integration not configured".
-type GoogleConfig struct {
-	// OAuth client credentials from the Google Cloud Console (with the
-	// Business Profile / My Business APIs enabled).
-	OAuthClientID     string `envconfig:"GOOGLE_OAUTH_CLIENT_ID"`
-	OAuthClientSecret string `envconfig:"GOOGLE_OAUTH_CLIENT_SECRET"`
-	// OAuthRedirectURL must exactly match a redirect URI registered on the OAuth client.
-	// Use the tenant-less callback so one URI serves every tenant:
-	// https://orderingapi.codevertexafrica.com/api/v1/integrations/google/callback
-	OAuthRedirectURL string `envconfig:"GOOGLE_OAUTH_REDIRECT_URL"`
-	// FrontendIntegrationsURL is where the callback sends the browser afterwards.
-	// "{tenant}" is replaced with the tenant slug from the signed state.
-	FrontendIntegrationsURL string `envconfig:"GOOGLE_FRONTEND_INTEGRATIONS_URL" default:"https://ordering.codevertexafrica.com/{tenant}/dashboard/staff/integrations"`
-	// TokenEncryptionKey documents the env var used to encrypt OAuth tokens at rest.
-	// The key is read directly in the googlebusiness module (GOOGLE_TOKEN_ENCRYPTION_KEY);
-	// this field is informational so it appears in config dumps.
-	TokenEncryptionKey string `envconfig:"GOOGLE_TOKEN_ENCRYPTION_KEY"`
-	// New-review pushes, off until all three are set (docs/integrations.md has the setup).
-	// PubSubTopic is "projects/{project}/topics/{topic}", the topic Google posts to.
-	PubSubTopic string `envconfig:"GOOGLE_GBP_PUBSUB_TOPIC"`
-	// PubSubAudience is the audience set on the push subscription, normally the push URL
-	// https://orderingapi.codevertexafrica.com/api/v1/integrations/google/pubsub
-	PubSubAudience string `envconfig:"GOOGLE_GBP_PUBSUB_AUDIENCE"`
-	// PubSubServiceAccount is the service account email the push subscription signs as.
-	PubSubServiceAccount string `envconfig:"GOOGLE_GBP_PUBSUB_SERVICE_ACCOUNT"`
 }
 
 type AppConfig struct {
@@ -299,9 +269,6 @@ func Load() (*Config, error) {
 	}
 	if err := envconfig.Process(namespace, &cfg.Security); err != nil {
 		return nil, fmt.Errorf("config: failed to load security config: %w", err)
-	}
-	if err := envconfig.Process(namespace, &cfg.Google); err != nil {
-		return nil, fmt.Errorf("config: failed to load google config: %w", err)
 	}
 
 	return &cfg, nil

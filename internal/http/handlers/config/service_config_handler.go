@@ -12,18 +12,18 @@ import (
 	"github.com/bengobox/ordering-backend/internal/ent"
 	"github.com/bengobox/ordering-backend/internal/ent/serviceconfig"
 	"github.com/bengobox/ordering-backend/internal/http/handlers"
-	"github.com/bengobox/ordering-backend/internal/modules/googlebusiness"
+	"github.com/bengobox/ordering-backend/internal/modules/reviewlink"
 )
 
 // ServiceConfigHandler handles service-level configuration CRUD for ordering-backend.
 type ServiceConfigHandler struct {
 	client *ent.Client
 	logger *zap.Logger
-	sso    *googlebusiness.SSOLink // SSO's review link, used when the tenant has none here
+	sso    *reviewlink.SSO // SSO's review link, used when the tenant has none here
 }
 
 // WithSSOReviewLink makes the public review-url lookup fall back to SSO's link.
-func (h *ServiceConfigHandler) WithSSOReviewLink(l *googlebusiness.SSOLink) *ServiceConfigHandler {
+func (h *ServiceConfigHandler) WithSSOReviewLink(l *reviewlink.SSO) *ServiceConfigHandler {
 	h.sso = l
 	return h
 }
@@ -300,7 +300,7 @@ func (h *ServiceConfigHandler) GetGoogleReviewURL(w http.ResponseWriter, r *http
 	// The tenant comes from the URL (TenantV2, with the JIT sync backfilling the UUID
 	// for guests who only have the slug).
 	if tenantID, err := uuid.Parse(httpware.GetTenantID(r.Context())); err == nil {
-		resp.ReviewURL = googlebusiness.ResolveReviewURL(r.Context(), h.client, h.sso, tenantID)
+		resp.ReviewURL = reviewlink.Resolve(r.Context(), h.client, h.sso, tenantID)
 	}
 	handlers.RespondJSON(w, http.StatusOK, resp)
 }

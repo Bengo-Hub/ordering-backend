@@ -12,7 +12,6 @@ import (
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/schema"
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/zap"
@@ -33,7 +32,7 @@ import (
 	compliancehandler "github.com/bengobox/ordering-backend/internal/http/handlers/compliance"
 	confighandler "github.com/bengobox/ordering-backend/internal/http/handlers/config"
 	fulfilmenthandler "github.com/bengobox/ordering-backend/internal/http/handlers/fulfilment"
-	googlebusinesshandler "github.com/bengobox/ordering-backend/internal/http/handlers/googlebusiness"
+
 	identityhandler "github.com/bengobox/ordering-backend/internal/http/handlers/identity"
 	marketplacehandler "github.com/bengobox/ordering-backend/internal/http/handlers/marketplace"
 	notificationshandler "github.com/bengobox/ordering-backend/internal/http/handlers/notifications"
@@ -47,7 +46,7 @@ import (
 	"github.com/bengobox/ordering-backend/internal/modules/catalog"
 	"github.com/bengobox/ordering-backend/internal/modules/compliance"
 	"github.com/bengobox/ordering-backend/internal/modules/fulfilment"
-	"github.com/bengobox/ordering-backend/internal/modules/googlebusiness"
+	"github.com/bengobox/ordering-backend/internal/modules/reviewlink"
 	"github.com/bengobox/ordering-backend/internal/modules/identity"
 	"github.com/bengobox/ordering-backend/internal/modules/notifications"
 	"github.com/bengobox/ordering-backend/internal/modules/ordering"
@@ -105,19 +104,6 @@ func tenantExportHandler(db *sql.DB, internalKey string) http.Handler {
 		return nil
 	}
 	return tenantexport.Handler(db, tenantexport.Options{Service: "ordering", InternalKey: internalKey})
-}
-
-// googleExportRouter is the one-off Business Profile handover MarketFlow's gbp-import reads,
-// behind the shared service key; nil without a key, so it is never reachable unauthenticated.
-// It goes with the module by 10 January 2027.
-func googleExportRouter(h *googlebusinesshandler.Handler, internalKey string) http.Handler {
-	if internalKey == "" || h == nil {
-		return nil
-	}
-	r := chi.NewRouter()
-	r.Use(httpware.RequireServiceKey(internalKey))
-	h.RegisterExport(r)
-	return r
 }
 
 func New(ctx context.Context) (*App, error) {
@@ -255,31 +241,13 @@ func New(ctx context.Context) (*App, error) {
 	configHandler := confighandler.New(log, ormClient, tenantCache, cfg.Auth.ServiceURL)
 
 	// Admin service config handler for platform/tenant-level configuration CRUD.
-	// The tenant's Google review link in SSO: filled when a location is connected, and shown
-	// when ordering has no link of its own (owner, 7 December 2026).
-	ssoReviewLink := googlebusiness.NewSSOLink(ormClient, tenantCache, cfg.Auth.ServiceURL, cfg.Auth.AuthServiceAPIKey, log)
+	// The tenant's Google review link: ordering's own when set, else the one auth-api keeps,
+	// which MarketFlow fills from the connected Business Profile (owner, 7 and 20 December 2026).
+	ssoReviewLink := reviewlink.NewSSO(ormClient, tenantCache, cfg.Auth.ServiceURL, log)
 	serviceConfigHandler := confighandler.NewServiceConfigHandler(ormClient, log).WithSSOReviewLink(ssoReviewLink)
 
 	// Read-only use-case configuration handler (tenant + per-outlet use_case).
 	useCaseHandler := confighandler.NewUseCaseHandler(ormClient, log)
-
-	// Google Business Profile: MarketFlow owns the connection since 20 December 2026. What is
-	// left here reads the saved connections and Google client for the one-off export to
-	// MarketFlow (and the review link fallback); it all goes by 10 January 2027.
-	googleOAuthCfg := googlebusiness.NewOAuthConfig(
-		cfg.Google.OAuthClientID,
-		cfg.Google.OAuthClientSecret,
-		cfg.Google.OAuthRedirectURL,
-	)
-	// Shared credential-encryption KeyProvider (DB-first, env-fallback, dev-last).
-	// The same instance backs token encryption-at-rest and the platform encryption-key
-	// endpoints so a key rotation invalidates a single cache.
-	encryptionKeyProvider := googlebusiness.NewKeyProvider(ormClient)
-	googleBusinessSvc := googlebusiness.NewService(ormClient, googleOAuthCfg, cfg.Google.FrontendIntegrationsURL, log, encryptionKeyProvider).WithSSO(ssoReviewLink)
-	googleBusinessHandler := googlebusinesshandler.NewHandler(log, googleBusinessSvc)
-
-	// Platform-owner credential-encryption key management (GET/PUT /admin/encryption-key).
-	encryptionKeyHandler := confighandler.NewEncryptionKeyHandler(ormClient, encryptionKeyProvider, log)
 
 	// Initialize cache service for catalog read caching
 	// Shared cache-aside (single-flight misses, size guard) for catalog/banner/marketplace reads.
@@ -383,7 +351,7 @@ func New(ctx context.Context) (*App, error) {
 	// The order-completed and order-delivered events carry the tenant's Google review
 	// link so the customer message can offer "Review us on Google".
 	orderSvc.SetReviewURLLookup(func(ctx context.Context, tenantID uuid.UUID) string {
-		return googlebusiness.ResolveReviewURL(ctx, ormClient, ssoReviewLink, tenantID)
+		return reviewlink.Resolve(ctx, ormClient, ssoReviewLink, tenantID)
 	})
 	if crmClient.Enabled() {
 		log.Info("app: marketflow CRM client enabled", zap.String("url", cfg.Marketflow.ServiceURL))
@@ -631,14 +599,12 @@ func New(ctx context.Context) (*App, error) {
 	// Tenant backups are made from the SSO client area (auth-api collects this service's
 	// /api/v1/s2s/tenant-export); the platform pg_dumpall covers disaster recovery.
 
-	router := httprouter.New(log, healthHandler, mediaStore.MediaHandler(), configHandler, identityHandler, catalogHandler, cartHandler, orderHandler, promoHandler, loyaltyHandler, addressHandler, groupOrderHandler, paymentHandler, paymentMethodHandler, paymentWebhookHandler, fulfilmentTaskHandler, fulfilmentWebhookHandler, notificationsHandler, slaHandler, analyticsHandler, complianceHandler, authenticator, authMiddleware, rateLimiter, auditLogger, cfg.Security, cfg.HTTP.AllowedOrigins, mediaHandler, rbacHandler, tenantSyncer, serviceConfigHandler, useCaseHandler, googleBusinessHandler, encryptionKeyHandler, bannerHandler, marketplaceHandler,
+	router := httprouter.New(log, healthHandler, mediaStore.MediaHandler(), configHandler, identityHandler, catalogHandler, cartHandler, orderHandler, promoHandler, loyaltyHandler, addressHandler, groupOrderHandler, paymentHandler, paymentMethodHandler, paymentWebhookHandler, fulfilmentTaskHandler, fulfilmentWebhookHandler, notificationsHandler, slaHandler, analyticsHandler, complianceHandler, authenticator, authMiddleware, rateLimiter, auditLogger, cfg.Security, cfg.HTTP.AllowedOrigins, mediaHandler, rbacHandler, tenantSyncer, serviceConfigHandler, useCaseHandler, bannerHandler, marketplaceHandler,
 		tenantExportHandler(sqlDB, cfg.Auth.AuthServiceAPIKey),
 		// marketflow's erasure check: does ordering still link this CRM contact? Shared service key;
 		// an empty key refuses every call.
 		httpware.RequireServiceKey(cfg.Auth.AuthServiceAPIKey)(
-			http.HandlerFunc(orderinghandler.NewCRMLinksHandler(orderinghandler.NewEntCRMLinkStore(ormClient), log).Referenced)),
-		// The one-off Business Profile handover to MarketFlow (owner, 20 December 2026).
-		googleExportRouter(googleBusinessHandler, cfg.Auth.AuthServiceAPIKey))
+			http.HandlerFunc(orderinghandler.NewCRMLinksHandler(orderinghandler.NewEntCRMLinkStore(ormClient), log).Referenced)))
 
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.HTTP.Host, cfg.HTTP.Port),
