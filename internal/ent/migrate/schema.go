@@ -867,6 +867,14 @@ var (
 				},
 			},
 			{
+				Name:    "order_crm_contact_id",
+				Unique:  false,
+				Columns: []*schema.Column{OrdersColumns[2]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "crm_contact_id IS NOT NULL",
+				},
+			},
+			{
 				Name:    "order_metadata_gin",
 				Unique:  false,
 				Columns: []*schema.Column{OrdersColumns[45]},

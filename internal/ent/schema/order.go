@@ -272,6 +272,13 @@ func (Order) Indexes() []ent.Index {
 		index.Fields("placed_at").
 			StorageKey("order_stale_payment_placed_at").
 			Annotations(entsql.IndexWhere("status = 'pending' AND payment_status = 'pending'")),
+		// One customer's orders by their MarketFlow contact: the customer Year in Review (with
+		// tenant_id and created_at as filters) and marketflow's erasure link check, which asks
+		// across tenants. Contact ids are random UUIDs, so the id alone is selective; guest
+		// orders without one stay out of the index.
+		index.Fields("crm_contact_id").
+			StorageKey("order_crm_contact_id").
+			Annotations(entsql.IndexWhere("crm_contact_id IS NOT NULL")),
 		// Metadata lookups by containment (@>), e.g. the manual M-Pesa code reuse check
 		// (repository_ent.go metadataContains). jsonb_path_ops keeps it compact.
 		index.Fields("metadata").

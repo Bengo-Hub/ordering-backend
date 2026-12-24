@@ -46,14 +46,15 @@ import (
 	"github.com/bengobox/ordering-backend/internal/modules/catalog"
 	"github.com/bengobox/ordering-backend/internal/modules/compliance"
 	"github.com/bengobox/ordering-backend/internal/modules/fulfilment"
-	"github.com/bengobox/ordering-backend/internal/modules/reviewlink"
 	"github.com/bengobox/ordering-backend/internal/modules/identity"
 	"github.com/bengobox/ordering-backend/internal/modules/notifications"
 	"github.com/bengobox/ordering-backend/internal/modules/ordering"
 	"github.com/bengobox/ordering-backend/internal/modules/payments"
 	"github.com/bengobox/ordering-backend/internal/modules/rbac"
+	"github.com/bengobox/ordering-backend/internal/modules/reviewlink"
 	"github.com/bengobox/ordering-backend/internal/modules/sla"
 	"github.com/bengobox/ordering-backend/internal/modules/tenant"
+	"github.com/bengobox/ordering-backend/internal/modules/yearrecap"
 	"github.com/bengobox/ordering-backend/internal/platform/authaccount"
 	"github.com/bengobox/ordering-backend/internal/platform/database"
 	"github.com/bengobox/ordering-backend/internal/platform/events"
@@ -407,6 +408,8 @@ func New(ctx context.Context) (*App, error) {
 	}()
 	orderHandler.SetTaskService(taskSvc)
 	orderHandler.SetServiceKey(cfg.Auth.AuthServiceAPIKey)
+	// Year in Review: computed from the orders on request and kept in Redis (no snapshot table).
+	orderHandler.SetRecap(yearrecap.NewService(yearrecap.NewStore(sqlDB), orderSvc, yearrecap.NewEntSettingsStore(ormClient), cacheSvc, log))
 	fulfilmentWebhookSvc := fulfilment.NewWebhookService(fulfilmentRepo, cfg.Logistics.WebhookSecret, log)
 
 	// Create fulfilment handlers

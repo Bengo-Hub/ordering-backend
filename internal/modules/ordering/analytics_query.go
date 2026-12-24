@@ -11,7 +11,18 @@ import (
 // Revenue counts only money the business keeps: the order was paid (online, or collected at the
 // door or counter, which marks it paid) and was not cancelled, refunded or timed out. Order counts
 // include every order placed in the range.
-const revenueCondition = `status NOT IN ('cancelled','refunded','payment_timeout') AND payment_status IN ('paid','cod_collected')`
+var revenueCondition = RevenueCondition("")
+
+// RevenueCondition is the revenue rule as SQL, with its columns qualified by alias for a join
+// ("o" gives o.status and o.payment_status). The year recap uses the same rule, so its totals
+// match these reports.
+func RevenueCondition(alias string) string {
+	p := ""
+	if alias != "" {
+		p = alias + "."
+	}
+	return p + `status NOT IN ('cancelled','refunded','payment_timeout') AND ` + p + `payment_status IN ('paid','cod_collected')`
+}
 
 // topSellingLimit caps the best-seller list on the summary.
 const topSellingLimit = 10
@@ -86,8 +97,7 @@ SELECT oi.inventory_sku, max(oi.name_snapshot), sum(oi.quantity), sum(oi.total_p
 FROM order_items oi
 JOIN orders o ON o.id = oi.order_id
 WHERE o.tenant_id = $1 AND o.created_at >= $2 AND o.created_at <= $3
-  AND o.status NOT IN ('cancelled','refunded','payment_timeout')
-  AND o.payment_status IN ('paid','cod_collected')
+  AND `+RevenueCondition("o")+`
 GROUP BY oi.inventory_sku
 ORDER BY 4 DESC
 LIMIT $4`, tenantID, dateFrom, dateTo, topSellingLimit)
@@ -117,12 +127,18 @@ LIMIT $4`, tenantID, dateFrom, dateTo, topSellingLimit)
 	return summary, nil
 }
 
+// The area rows of orders without a named zone: priced by distance, or with no stored quote.
+const (
+	AreaDistanceRate = "Distance rate"
+	AreaNotRecorded  = "Not recorded"
+)
+
 // deliveryByArea groups the range's revenue-counted delivery orders by the area in their
 // stored delivery quote, in SQL, over the (tenant_id, created_at) range.
 func (r *EntRepository) deliveryByArea(ctx context.Context, tenantID uuid.UUID, dateFrom, dateTo time.Time) ([]DeliveryAreaSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
 SELECT coalesce(metadata->'delivery_quote'->>'zone_name',
-                CASE WHEN metadata->'delivery_quote'->>'method' = 'per_km' THEN 'Distance rate' ELSE 'Not recorded' END),
+                CASE WHEN metadata->'delivery_quote'->>'method' = 'per_km' THEN '`+AreaDistanceRate+`' ELSE '`+AreaNotRecorded+`' END),
        coalesce(metadata->'delivery_quote'->>'method', ''),
        count(*),
        coalesce(sum(delivery_fee), 0),

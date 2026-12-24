@@ -23,6 +23,7 @@ import (
 	"github.com/bengobox/ordering-backend/internal/modules/fulfilment"
 	"github.com/bengobox/ordering-backend/internal/modules/identity"
 	"github.com/bengobox/ordering-backend/internal/modules/ordering"
+	"github.com/bengobox/ordering-backend/internal/modules/yearrecap"
 )
 
 // OrderHandler exposes order-related HTTP endpoints.
@@ -36,6 +37,8 @@ type OrderHandler struct {
 	accountClient GuestAccountClient
 	// limiter adds a per-order limit on POST /guest/account.
 	limiter *ratelimit.Limiter
+	// recap serves the Year in Review routes when set (recap_handler.go).
+	recap *yearrecap.Service
 }
 
 // SetServiceKey sets the key other platform services present in X-API-Key on /s2s/orders.
@@ -122,6 +125,11 @@ func (h *OrderHandler) Register(r chi.Router, auth *identityhandler.Authenticato
 		s2s.Post("/{orderId}/cancel", h.AdminCancelOrder)
 		s2s.Post("/{orderId}/payment/verify", h.AdminVerifyPayment)
 	})
+
+	// Year in Review: the owner's online year and MarketFlow's customer recap.
+	if h.recap != nil {
+		h.registerRecap(r, auth)
+	}
 
 	// Admin order management routes
 	r.Route("/admin/orders", func(adminRouter chi.Router) {

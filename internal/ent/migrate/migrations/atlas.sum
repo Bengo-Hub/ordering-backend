@@ -1,4 +1,4 @@
-h1:1FiKlMQsle2r/ft6/xyre7whR8SrWZqFgK08/ii0XPk=
+h1:ouxCAjJzHH/Bp7QUygioMdjS4K1iRLskIrXF+IL96c8=
 00000000000000_placeholder.sql h1:eAvsggBsq1ssn/mrZysNWxXQEDwl2gD4K3Hjqr4EKxM=
 20260324210144_initial_schema.sql h1:9lcTtD9yAENqk9VVGJ9DlurXhqs0rxcNYwVSQrB45vc=
 20260330120000_add_payment_method_to_orders.sql h1:6EO+Id8/q2Zc8+2kTegNrLi495rTkZm78viMTWMSbrk=
@@ -20,3 +20,4 @@ h1:1FiKlMQsle2r/ft6/xyre7whR8SrWZqFgK08/ii0XPk=
 20261019090000_drop_per_service_backups.sql h1:jaygiXOVW9UM6XNJPXDmhi9rgW5V+gCG8405uoF0AoQ=
 20261030211318_add_outlet_promocode_listing_indexes.sql h1:AnjMF+lsNARhyVVGBiKWv8mCj5vJDVnmd4USPw5qjzQ=
 20261223090000_drop_google_business_connections.sql h1:9bAf1KeF4i3ahIMSnDRaRyGRIwkS8EQPQ81oWviDIsA=
+20261224190000_add_order_crm_contact_index.sql h1:vq+P8sIORtv62LfaDtIZoH3vMQVbDLMJxya+5mDK6w8=
