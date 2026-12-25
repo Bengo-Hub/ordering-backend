@@ -38,7 +38,43 @@ func (h *OrderHandler) registerRecap(r chi.Router, auth *identityhandler.Authent
 	r.Route("/s2s/recap", func(s2s chi.Router) {
 		s2s.Use(requireServiceKey(h.serviceKey))
 		s2s.Get("/customer", h.GetCustomerRecap)
+		s2s.Get("/business", h.GetBusinessRecapS2S)
 	})
+}
+
+// GetBusinessRecapS2S returns the business's online year for MarketFlow's combined business
+// page: the same recap (and Redis entry) as /admin/recap. 204 when the year is not open.
+// MarketFlow checks the reader's permission on its side.
+// @Summary Business Year in Review (S2S)
+// @Tags S2S
+// @Produce json
+// @Param X-API-Key header string true "Internal service key"
+// @Param year query int true "Recap year"
+// @Success 200 {object} recap.Recap
+// @Success 204 "The year is not open"
+// @Router /s2s/recap/business [get]
+func (h *OrderHandler) GetBusinessRecapS2S(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := getTenantID(r)
+	if err != nil {
+		handlers.RespondError(w, http.StatusBadRequest, "invalid tenant")
+		return
+	}
+	year, err := strconv.Atoi(r.URL.Query().Get("year"))
+	if err != nil || year < 2000 || year > 9999 {
+		handlers.RespondError(w, http.StatusBadRequest, "a valid year is required")
+		return
+	}
+	out, err := h.recap.Business(r.Context(), tenantID, year)
+	if err != nil {
+		h.log.Error("business recap for MarketFlow failed", zap.String("tenant_id", tenantID.String()), zap.Error(err))
+		handlers.RespondError(w, http.StatusInternalServerError, "the business recap could not be computed")
+		return
+	}
+	if out == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	handlers.RespondJSON(w, http.StatusOK, out)
 }
 
 // recapYear reads ?year=, defaulting to the year the launcher promotes, else the current year.

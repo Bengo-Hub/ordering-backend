@@ -532,6 +532,8 @@ Best-selling order still comes from pos-api sales (`/s2s` reports) and is ranked
 
 **Customer Year in Review (24 December 2026).** MarketFlow composes a customer's year from pos and ordering and sends it. Ordering answers `GET /api/v1/{tenant}/s2s/recap/customer?crm_contact_id=&year=` with the shared `X-API-Key`, in the httpware `recap` shape (contract 1, scope `customer`). The cards are the contact's orders, spend in the currency of most of their orders, deliveries, favourite item and first order of the year. Only that contact's revenue orders in that tenant count, and no one else is named. The answer is 204 when the year is not open yet (before its provisional day, 1 December by default) or the contact has fewer orders than the tenant's `min_customer_visits` (3 by default). It is computed on each call and not cached, because MarketFlow stores what it composes. A bad contact id or year answers 400.
 
+**Business Year in Review for MarketFlow (25 December 2026).** MarketFlow's combined business page reads `GET /api/v1/{tenant}/s2s/recap/business?year=` with the same key. It is the `/admin/recap` business recap from the same Redis entry, so it is never computed twice. It answers 204 when the year is not open and 400 for a missing or bad year. MarketFlow checks the reader's permission on its own side.
+
 ---
 
 ## External Third-Party Integrations
@@ -1037,6 +1039,7 @@ the existing late-payment handling; the refund is manual.
 | `GET /admin/orders/counts` | per request | `GROUP BY status` over open statuses, served by the tenant and status indexes |
 | `GET /admin/recap` (Year in Review) | per request, kept in Redis: a running year for the refresh cooldown (15 min), a finished year for a day | the summary's queries, plus one count, one buyers `GROUP BY` and one `GROUPING SETS` pass for month, weekday and hour in the tenant's timezone, all on `(tenant_id, created_at)`; `POST /admin/recap/refresh` answers 429 with Retry-After inside the cooldown |
 | `GET /s2s/recap/customer` | per request, not cached | partial index `order_crm_contact_id` |
+| `GET /s2s/recap/business` (MarketFlow's combined page) | the same Redis entry as `/admin/recap` | the `/admin/recap` queries |
 | Order lists | per request | page size from the shared pagination lib; items, delivery address and customer loaded per page, not per order |
 
 ### Monitoring

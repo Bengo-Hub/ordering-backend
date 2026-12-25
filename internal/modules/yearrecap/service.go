@@ -44,14 +44,14 @@ type SummarySource interface {
 type Service struct {
 	store    *Store
 	summary  SummarySource
-	settings SettingsStore
+	settings recap.OverrideStore
 	cache    *sharedcache.Aside
 	log      *zap.Logger
 	now      func() time.Time
 }
 
 // NewService builds the service. A nil cache computes every time.
-func NewService(store *Store, summary SummarySource, settings SettingsStore, cache *sharedcache.Aside, log *zap.Logger) *Service {
+func NewService(store *Store, summary SummarySource, settings recap.OverrideStore, cache *sharedcache.Aside, log *zap.Logger) *Service {
 	if log == nil {
 		log = zap.NewNop()
 	}
