@@ -42,7 +42,7 @@ func (CartItem) Fields() []ent.Field {
 			Positive().
 			Default(1),
 		field.Float("unit_price").
-			Positive().
+			Min(0).
 			Comment("Price per unit at time of adding to cart"),
 		field.Float("total_price").
 			Comment("quantity * unit_price"),

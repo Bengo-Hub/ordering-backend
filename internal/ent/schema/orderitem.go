@@ -41,7 +41,7 @@ func (OrderItem) Fields() []ent.Field {
 		field.Int("quantity").
 			Positive(),
 		field.Float("unit_price").
-			Positive().
+			Min(0). // a free item is still an order line
 			Comment("Price per unit at time of order"),
 		field.Float("total_price").
 			Comment("quantity * unit_price"),

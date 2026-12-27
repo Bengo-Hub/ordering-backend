@@ -3,6 +3,7 @@ package treasury
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -156,27 +157,51 @@ type MpesaSTKPushResponse struct {
 	Status            string    `json:"status"`
 }
 
-// RefundRequest represents a refund request.
+// RefundRequest asks treasury to give back part or all of a paid intent.
 type RefundRequest struct {
-	TenantID       uuid.UUID `json:"tenant_id"`
-	PaymentID      uuid.UUID `json:"payment_id"`
-	Amount         float64   `json:"amount"`
-	Reason         string    `json:"reason"`
-	IdempotencyKey string    `json:"idempotency_key,omitempty"`
+	TenantID  uuid.UUID
+	PaymentID uuid.UUID // the payment intent that took the money
+	Amount    float64
+	Reason    string
+	// FromDeposit: the order was not handed over, so its money is still a customer deposit in the
+	// books and no sale has to be reversed. TaxAmount is the VAT to reverse when it was handed over.
+	FromDeposit bool
+	TaxAmount   float64
+	// IdempotencyKey travels as the Idempotency-Key header: a repeat returns the first refund.
+	IdempotencyKey string
 }
 
-// RefundResponse represents a refund response.
+// refundBody is the JSON treasury decodes on the intent refund route. The tenant and the intent
+// are in the path, the idempotency key in the header.
+type refundBody struct {
+	Amount      string `json:"amount"`
+	Reason      string `json:"reason,omitempty"`
+	FromDeposit bool   `json:"from_deposit"` // always sent: treasury books nothing without it
+	TaxAmount   string `json:"tax_amount"`
+}
+
+// StoreCreditRequest turns part of an order's deposit into store credit the customer can spend.
+type StoreCreditRequest struct {
+	TenantID  uuid.UUID
+	RefundID  uuid.UUID // identifies the grant: a repeat with the same id grants nothing more
+	Reference string    // shown on the customer's statement
+	Amount    float64
+	Currency  string
+	Reason    string
+	OutletID  uuid.UUID
+	// The customer: the CRM contact, with the phone as the fallback key.
+	CrmContactID *uuid.UUID
+	Phone, Name  string
+}
+
+// RefundResponse is treasury's record of a refund. Status is "succeeded" (the money is back with
+// the customer), "processing" (the gateway is sending it) or "pending" (staff must send it by hand).
 type RefundResponse struct {
-	ID                uuid.UUID  `json:"id"`
-	PaymentID         uuid.UUID  `json:"payment_id"`
-	Amount            money      `json:"amount"`
-	Currency          string     `json:"currency"`
-	Status            string     `json:"status"`
-	Reason            string     `json:"reason"`
-	ProviderRefundID  string     `json:"provider_refund_id,omitempty"`
-	ProviderReference string     `json:"provider_reference,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	ProcessedAt       *time.Time `json:"processed_at,omitempty"`
+	ID        uuid.UUID `json:"transaction_id"`
+	PaymentID uuid.UUID `json:"intent_id"`
+	Amount    money     `json:"amount"`
+	Status    string    `json:"status"`
+	Reason    string    `json:"reason"`
 }
 
 // PaymentStatusResponse represents a payment status response.
@@ -223,9 +248,23 @@ func (c *Client) headers(idempotencyKey string) map[string]string {
 
 // parseError parses an error response from the API.
 func (c *Client) parseError(resp *serviceclient.Response) error {
-	var apiErr APIError
-	if err := resp.DecodeJSON(&apiErr); err != nil {
+	// Treasury answers {"error": "reason"}; code/message are kept for the few routes that send them.
+	var body struct {
+		APIError
+		Error string `json:"error"`
+	}
+	if err := resp.DecodeJSON(&body); err != nil {
 		return fmt.Errorf("treasury API error (status %d)", resp.StatusCode)
+	}
+	apiErr := body.APIError
+	if apiErr.Message == "" {
+		apiErr.Message = body.Error
+	}
+	if apiErr.Code == "" {
+		apiErr.Code = strconv.Itoa(resp.StatusCode)
+		if resp.StatusCode == http.StatusNotFound {
+			apiErr.Code = "not_found"
+		}
 	}
 	return &apiErr
 }
@@ -328,9 +367,14 @@ func (c *Client) GetPaymentStatus(ctx context.Context, tenantID, paymentIntentID
 	return &result, nil
 }
 
-// CreateRefund initiates a refund for a payment.
+// CreateRefund asks treasury to refund a paid intent, on the S2S route
+// POST /api/v1/s2s/{tenant}/payments/intents/{intentID}/refund. It used to post to
+// /api/v1/refunds, which treasury does not serve, so every refund from ordering failed.
 func (c *Client) CreateRefund(ctx context.Context, req RefundRequest) (*RefundResponse, error) {
-	resp, err := c.serviceClient.Post(ctx, "/api/v1/refunds", req, c.headers(req.IdempotencyKey))
+	path := fmt.Sprintf("/api/v1/s2s/%s/payments/intents/%s/refund", req.TenantID.String(), req.PaymentID.String())
+	body := refundBody{Amount: strconv.FormatFloat(req.Amount, 'f', 2, 64), Reason: req.Reason,
+		FromDeposit: req.FromDeposit, TaxAmount: strconv.FormatFloat(req.TaxAmount, 'f', 2, 64)}
+	resp, err := c.serviceClient.Post(ctx, path, body, c.headers(req.IdempotencyKey))
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
 	}
@@ -347,33 +391,40 @@ func (c *Client) CreateRefund(ctx context.Context, req RefundRequest) (*RefundRe
 	return &result, nil
 }
 
-// GetRefund retrieves a refund by ID.
-func (c *Client) GetRefund(ctx context.Context, tenantID, refundID uuid.UUID) (*RefundResponse, error) {
-	path := fmt.Sprintf("/api/v1/refunds/%s?tenant_id=%s", refundID.String(), tenantID.String())
-
-	resp, err := c.serviceClient.Get(ctx, path, c.headers(""))
+// GrantStoreCredit books part of an order's deposit as store credit for its customer, on treasury's
+// refund route (channel store_credit). Nothing is paid out.
+func (c *Client) GrantStoreCredit(ctx context.Context, req StoreCreditRequest) error {
+	body := map[string]interface{}{
+		"source_service":      "ordering",
+		"reference_id":        req.RefundID.String(),
+		"reference_type":      "order_refund",
+		"reference":           req.Reference,
+		"amount":              strconv.FormatFloat(req.Amount, 'f', 2, 64),
+		"currency":            req.Currency,
+		"reason":              req.Reason,
+		"refund_channel":      "store_credit",
+		"from_deposit":        true,
+		"outlet_id":           req.OutletID,
+		"crm_contact_id":      req.CrmContactID,
+		"customer_identifier": req.Phone,
+		"customer_name":       req.Name,
+	}
+	path := fmt.Sprintf("/api/v1/s2s/%s/refunds", req.TenantID.String())
+	resp, err := c.serviceClient.Post(ctx, path, body, c.headers(req.RefundID.String()))
 	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
+		return fmt.Errorf("execute request: %w", err)
 	}
-
 	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
+		return c.parseError(resp)
 	}
-
-	var result RefundResponse
-	if err := resp.DecodeJSON(&result); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return &result, nil
+	return nil
 }
 
-// CancelPaymentIntent cancels a pending payment intent.
+// CancelPaymentIntent cancels a pending payment intent on treasury's S2S route. It used to post to
+// a route treasury does not serve.
 func (c *Client) CancelPaymentIntent(ctx context.Context, tenantID, intentID uuid.UUID) error {
-	path := fmt.Sprintf("/api/v1/payments/intents/%s/cancel", intentID.String())
-	reqBody := map[string]interface{}{"tenant_id": tenantID.String()}
-
-	resp, err := c.serviceClient.Post(ctx, path, reqBody, c.headers(""))
+	path := fmt.Sprintf("/api/v1/s2s/%s/payments/intents/%s/cancel", tenantID.String(), intentID.String())
+	resp, err := c.serviceClient.Post(ctx, path, map[string]interface{}{}, c.headers(""))
 	if err != nil {
 		return fmt.Errorf("execute request: %w", err)
 	}

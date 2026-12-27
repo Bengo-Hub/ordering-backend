@@ -324,9 +324,13 @@ func (s *OrderService) RecordPaidIntent(ctx context.Context, tenantID, orderID, 
 	if intentID == uuid.Nil {
 		return
 	}
-	var extra bool
+	var extra, balance bool
 	_, err := s.repo.MergeOrderMetadataIf(ctx, tenantID, orderID, func(cur OrderSnapshot) map[string]interface{} {
-		patch := paidIntentPatch(cur, intentID.String())
+		patch := balancePaidPatch(cur, intentID.String())
+		if balance = patch != nil; balance {
+			return patch
+		}
+		patch = paidIntentPatch(cur, intentID.String())
 		_, extra = patch[metaPaymentExtraPaidIntents]
 		return patch
 	})
@@ -334,6 +338,9 @@ func (s *OrderService) RecordPaidIntent(ctx context.Context, tenantID, orderID, 
 		s.logger.Warn("could not record the paying intent",
 			zap.String("order_id", orderID.String()), zap.String("intent_id", intentID.String()), zap.Error(err))
 		return
+	}
+	if balance {
+		s.balancePaid(ctx, tenantID, orderID)
 	}
 	if extra {
 		s.logger.Warn("second successful payment on an already paid order; refund the extra payment",
@@ -350,12 +357,13 @@ type PaymentRetryResult struct {
 	InitiateURL     string    `json:"initiateUrl,omitempty"`
 	Amount          float64   `json:"amount"`
 	Currency        string    `json:"currency"`
-	RetryUntil      time.Time `json:"retryUntil"`
+	RetryUntil      time.Time `json:"retryUntil,omitzero"` // not set for the balance of a paid order
 	Reused          bool      `json:"reused"`
 }
 
 // RetryOrderPayment lets the customer pay an unpaid online-payment order again while its retry
-// window is open. The caller has already checked the customer may act on the order.
+// window is open, or the balance of a paid order that became dearer (balancePayment). The caller
+// has already checked the customer may act on the order.
 //
 // It looks at the current intent first. Succeeded: the order is confirmed through the normal paid
 // path and ErrPaymentAlreadyCompleted is returned. Processing: refused, a prompt is still open.
@@ -372,7 +380,7 @@ func (s *OrderService) RetryOrderPayment(ctx context.Context, tenantID, orderID 
 		return nil, err
 	}
 	if order.PaymentStatus == PaymentStatusPaid {
-		return nil, ErrPaymentAlreadyCompleted
+		return s.balancePayment(ctx, order)
 	}
 	if !awaitsOnlinePayment(order) {
 		return nil, ErrPaymentNotRetryable

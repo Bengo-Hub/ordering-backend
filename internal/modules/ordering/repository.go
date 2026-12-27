@@ -98,6 +98,11 @@ type Repository interface {
 	CreateOrderItem(ctx context.Context, item *OrderItem) error
 	GetOrderItem(ctx context.Context, orderID, itemID uuid.UUID) (*OrderItem, error)
 	ListOrderItems(ctx context.Context, orderID uuid.UUID) ([]OrderItem, error)
+	// ApplyItemChange saves an order's changed lines, totals and metadata in one transaction, unless
+	// the order was touched since readAt or has left the outlet (false, nothing written).
+	ApplyItemChange(ctx context.Context, order *Order, readAt time.Time, kept, added []OrderItem) (applied bool, err error)
+	// SetOrderReservation puts a stock reservation on an open order that has none.
+	SetOrderReservation(ctx context.Context, tenantID, orderID, reservationID uuid.UUID) (bool, error)
 
 	// OrderEvent operations
 	CreateOrderEvent(ctx context.Context, event *OrderEvent) error

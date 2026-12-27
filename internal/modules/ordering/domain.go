@@ -191,6 +191,9 @@ type Order struct {
 	// PaymentRetry is set while an online-payment order waits for its money: whether the customer
 	// can still retry, until when, and the failed attempts so far. Computed on read.
 	PaymentRetry *PaymentRetryInfo `json:"paymentRetry,omitempty"`
+	// BalanceDue is what a paid order still owes after its items were changed to dearer ones.
+	// Computed on read.
+	BalanceDue float64 `json:"balanceDue,omitempty"`
 
 	// contact is the signed-in customer's profile when the list query loaded it with the order,
 	// so orderContactInfo needs no per-order user lookup.

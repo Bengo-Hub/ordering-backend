@@ -35,6 +35,12 @@ import (
 // (same posture as ListDeals/ListBanners elsewhere in this package) — a promotions-service
 // hiccup falls back to the plain catalog price rather than blocking checkout.
 func (s *OrderService) validateAndPriceItems(ctx context.Context, tenantSlug string, tenantID uuid.UUID, items []CreateOrderItemInput, customerKey string) ([]CreateOrderItemInput, error) {
+	return s.priceItems(ctx, tenantSlug, tenantID, items, customerKey, true)
+}
+
+// priceItems is validateAndPriceItems with a choice to leave deal redemptions alone, for a preview
+// that must not use up the customer's share of a limited deal.
+func (s *OrderService) priceItems(ctx context.Context, tenantSlug string, tenantID uuid.UUID, items []CreateOrderItemInput, customerKey string, reserveDeals bool) ([]CreateOrderItemInput, error) {
 	if s.catalogSvc == nil {
 		return items, nil
 	}
@@ -82,7 +88,7 @@ func (s *OrderService) validateAndPriceItems(ctx context.Context, tenantSlug str
 		}
 
 		basePrice, dealID := applyActiveDealDiscount(item, deals)
-		if dealID != "" {
+		if dealID != "" && reserveDeals {
 			// Real, order-creation-time cap enforcement: a deal with usage_limit/
 			// max_units_per_customer configured can reject this reservation once sold out or
 			// once this customer has already redeemed their share — falls back to the regular

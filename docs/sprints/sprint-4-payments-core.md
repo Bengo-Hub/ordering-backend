@@ -101,7 +101,15 @@ Sprint 4 focuses on integrating with the treasury service for payment processing
 - [x] Refund initiation
 - [x] Refund status tracking
 - [x] Partial refund support
-- [x] Refund history
+- [ ] Refund history (see the update below)
+
+**Update 2026-12-27, refunds and balances:** the refund call to treasury used a route that treasury does not serve, so a cancelled paid order was marked as refunded while no refund existed. It now goes to treasury's service refund endpoint, and `metadata.refund_status` says what really happened: `refunded`, `requested`, `processing`, `awaiting_payout` (staff pay the customer by hand and record the code), `failed` or `manual_required`. Treasury's refund events update it.
+
+An order whose items change after payment is settled the same way: refund or store credit when it gets cheaper, a balance payment when it gets dearer (US-5.6 in sprint 5). Customers pay a balance through the payment retry endpoint.
+
+Still open:
+- `GET /refunds` and `GET /refunds/{id}` return nothing: `TreasuryRepository.ListRefunds` and `GetRefund` are stubs. The staff refunds page needs them.
+- `InitiateMpesaSTKPush` calls a treasury route that looks unserved. To be checked and removed if so.
 
 ### US-4.5: Reconciliation
 **As a** finance team member

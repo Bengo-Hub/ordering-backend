@@ -124,6 +124,8 @@ func (h *OrderHandler) Register(r chi.Router, auth *identityhandler.Authenticato
 		s2s.Put("/{orderId}/rider", h.AdminAssignRider)
 		s2s.Post("/{orderId}/cancel", h.AdminCancelOrder)
 		s2s.Post("/{orderId}/payment/verify", h.AdminVerifyPayment)
+		s2s.Post("/{orderId}/items/change", h.ChangeOrderItems)
+		s2s.Get("/{orderId}/balance", h.OrderBalance)
 	})
 
 	// Year in Review: the owner's online year and MarketFlow's customer recap.
@@ -536,8 +538,22 @@ func (h *OrderHandler) handleError(w http.ResponseWriter, err error) {
 		errors.Is(err, ordering.ErrOrderCannotBeCancelled),
 		errors.Is(err, ordering.ErrOrderNotDeletable),
 		errors.Is(err, ordering.ErrOrderNotRefundable),
-		errors.Is(err, ordering.ErrOrderAlreadyRefunded):
+		errors.Is(err, ordering.ErrOrderAlreadyRefunded),
+		errors.Is(err, ordering.ErrOrderItemsLocked),
+		errors.Is(err, ordering.ErrItemChangeUnpaid),
+		errors.Is(err, ordering.ErrItemChangePrice),
+		errors.Is(err, ordering.ErrItemChangeConflict),
+		errors.Is(err, ordering.ErrItemChangeLimit):
 		handlers.RespondError(w, http.StatusConflict, err.Error())
+
+	case errors.Is(err, ordering.ErrItemChangeBooking),
+		errors.Is(err, ordering.ErrItemChangeNothing),
+		errors.Is(err, ordering.ErrItemChangeEmpty),
+		errors.Is(err, ordering.ErrItemChangeLine),
+		errors.Is(err, ordering.ErrItemChangeKey),
+		errors.Is(err, ordering.ErrItemChangeSettle),
+		errors.Is(err, ordering.ErrItemChangeCreditCustomer):
+		handlers.RespondError(w, http.StatusBadRequest, err.Error())
 
 	case errors.Is(err, ordering.ErrRefundFailed):
 		handlers.RespondError(w, http.StatusBadGateway, err.Error())
@@ -1007,6 +1023,9 @@ func (h *OrderHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !user.HasPermission(identity.PermissionOrdersManage) {
+		order = order.ForCustomer()
+	}
 	handlers.RespondJSON(w, http.StatusOK, order)
 }
 
@@ -1052,7 +1071,7 @@ func (h *OrderHandler) GetGuestOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	handlers.RespondJSON(w, http.StatusOK, order)
+	handlers.RespondJSON(w, http.StatusOK, order.ForCustomer())
 }
 
 // ListOrders lists the current user's orders.
@@ -1124,6 +1143,9 @@ func (h *OrderHandler) ListOrders(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.handleError(w, err)
 		return
+	}
+	for i := range orders {
+		orders[i] = *orders[i].ForCustomer()
 	}
 
 	handlers.RespondJSON(w, http.StatusOK, ListOrdersResponse{
@@ -1199,7 +1221,7 @@ func (h *OrderHandler) CancelOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handlers.RespondJSON(w, http.StatusOK, order)
+	handlers.RespondJSON(w, http.StatusOK, order.ForCustomer())
 }
 
 // CancelGuestOrder lets a guest call off their order from the order page, under the same rule as a
@@ -1250,7 +1272,7 @@ func (h *OrderHandler) CancelGuestOrder(w http.ResponseWriter, r *http.Request) 
 		h.handleError(w, err)
 		return
 	}
-	handlers.RespondJSON(w, http.StatusOK, order)
+	handlers.RespondJSON(w, http.StatusOK, order.ForCustomer())
 }
 
 // guestSessionOwns reports whether a guest checkout session placed the order: the session must be
@@ -1324,7 +1346,7 @@ func (h *OrderHandler) RateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handlers.RespondJSON(w, http.StatusOK, order)
+	handlers.RespondJSON(w, http.StatusOK, order.ForCustomer())
 }
 
 // RateOrderGuest rates an order without authentication, used by the emailed
@@ -1360,7 +1382,7 @@ func (h *OrderHandler) RateOrderGuest(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	handlers.RespondJSON(w, http.StatusOK, order)
+	handlers.RespondJSON(w, http.StatusOK, order.ForCustomer())
 }
 
 // GetOutletRating returns the materialized rating aggregate for an outlet.
@@ -2392,9 +2414,7 @@ func buildOrderInfoFromOrder(order *ordering.Order, tenantSlug string) fulfilmen
 		PODCode:       order.PODCode,
 		DeliveryFee:   order.DeliveryFee,
 	}
-	if order.PaymentMethod == ordering.PaymentMethodCOD && order.PaymentStatus != ordering.PaymentStatusPaid {
-		info.CashOnDelivery = order.GrandTotal
-	}
+	info.CashOnDelivery = ordering.CashAtHandover(order)
 
 	if order.DeliveryAddress != nil {
 		addr := order.DeliveryAddress

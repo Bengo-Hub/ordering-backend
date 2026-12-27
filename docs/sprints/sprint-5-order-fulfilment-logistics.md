@@ -95,6 +95,24 @@ Sprint 5 focuses on integrating with the logistics service for delivery task cre
 - [ ] PoD display in order details (frontend)
 - [x] PoD validation (signature verification, OTP verified flag)
 
+### US-5.6: Changing the items of a placed order (added 2026-12-27)
+**As a** cashier
+**I want** to swap, drop or add an item when a customer calls after ordering
+**So that** the kitchen, the bill, the stock and the money all follow one change
+
+The workflow is in shared-docs `docs/architecture/online-order-fulfilment.md`, the API in `docs/api-contracts.md`.
+
+**Acceptance Criteria** (code written, release pending):
+- [x] Change with preview, catalog prices, idempotency and a stock hold that follows (`item_change_service.go`)
+- [x] Cheaper order: refund or store credit, chosen by staff
+- [x] Dearer order: the kitchen starts at once and the balance is collected by link, at the counter or by the rider
+- [x] No hand-over while a balance is open
+- [x] `ordering.order.items_changed` for pos-api and logistics-api
+- [x] Customer responses without staff names, payment ids and internal messages
+- [ ] Storefront: balance to pay, the last change and its refund on the order pages
+- [ ] Customer messages: order changed, refund due, refund paid, balance link
+- [ ] Items without a recipe and without a stock hold leave stock at hand-over (`processStockConsumption` skips them)
+
 ---
 
 ## API Endpoints

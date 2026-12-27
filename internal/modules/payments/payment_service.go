@@ -334,23 +334,22 @@ func (s *PaymentService) CreateRefund(ctx context.Context, req CreateRefundReque
 	}
 
 	// Build refund from treasury response (ordering-backend does not store refunds; treasury-api is source of truth)
+	now := time.Now()
 	refund := &Refund{
-		ID:                treasuryResp.ID,
-		TenantID:          req.TenantID,
-		PaymentID:         req.PaymentID,
-		OrderID:           payment.OrderID,
-		Amount:            req.Amount,
-		Currency:          payment.Currency,
-		Status:            RefundStatus(treasuryResp.Status),
-		Reason:            req.Reason,
-		ReasonNotes:       req.ReasonNotes,
-		Provider:          payment.Provider,
-		ProviderRefundID:  treasuryResp.ProviderRefundID,
-		ProviderReference: treasuryResp.ProviderReference,
-		RequestedBy:       &req.RequestedBy,
-		RequestedAt:       time.Now(),
-		CreatedAt:         treasuryResp.CreatedAt,
-		UpdatedAt:         treasuryResp.CreatedAt,
+		ID:          treasuryResp.ID,
+		TenantID:    req.TenantID,
+		PaymentID:   req.PaymentID,
+		OrderID:     payment.OrderID,
+		Amount:      req.Amount,
+		Currency:    payment.Currency,
+		Status:      RefundStatus(treasuryResp.Status),
+		Reason:      req.Reason,
+		ReasonNotes: req.ReasonNotes,
+		Provider:    payment.Provider,
+		RequestedBy: &req.RequestedBy,
+		RequestedAt: now,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 
 	if err := s.repo.CreateRefund(ctx, refund); err != nil {

@@ -512,6 +512,7 @@ func New(ctx context.Context) (*App, error) {
 			// (replaces reliance on the 5-minute poller; poller stays as a durable fallback).
 			treasuryPaymentConsumer := payments.NewTreasuryPaymentConsumer(log, onPaymentSuccess)
 			treasuryPaymentConsumer.SetFeatureGate(consumerFeatureGate)
+			treasuryPaymentConsumer.SetRefundHandler(orderSvc.RecordRefundProgress)
 			go func() {
 				if err := treasuryPaymentConsumer.Start(ctx, js); err != nil {
 					log.Error("app: treasury payment consumer stopped", zap.Error(err))

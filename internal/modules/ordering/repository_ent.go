@@ -913,23 +913,7 @@ func (r *EntRepository) GenerateOrderNumber(ctx context.Context, tenantID, outle
 // --- OrderItem Methods ---
 
 func (r *EntRepository) CreateOrderItem(ctx context.Context, item *OrderItem) error {
-	builder := r.client.OrderItem.Create().
-		SetOrderID(item.OrderID).
-		SetInventorySku(item.InventorySKU).
-		SetNameSnapshot(item.NameSnapshot).
-		SetQuantity(item.Quantity).
-		SetUnitPrice(item.UnitPrice).
-		SetTotalPrice(item.TotalPrice).
-		SetNotes(item.Notes)
-
-	if item.VariantID != nil {
-		builder.SetVariantID(*item.VariantID)
-	}
-	if item.Metadata != nil {
-		builder.SetMetadata(item.Metadata)
-	}
-
-	created, err := builder.Save(ctx)
+	created, err := newOrderItem(r.client.OrderItem, item).Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1202,6 +1186,7 @@ func entOrderToDomain(o *ent.Order) *Order {
 		ord.CrmContactID = o.CrmContactID
 	}
 	ord.PaymentRetry = PaymentRetryInfoFor(ord, time.Now())
+	ord.BalanceDue = BalanceDue(ord)
 
 	return ord
 }

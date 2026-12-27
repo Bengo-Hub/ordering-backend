@@ -358,8 +358,9 @@ func (s *OrderService) Checkout(ctx context.Context, req CheckoutRequest) (*Orde
 	}
 
 	// Create order items from cart items
+	lines := make([]OrderItem, 0, len(cart.Items))
 	for _, cartItem := range cart.Items {
-		orderItem := &OrderItem{
+		lines = append(lines, OrderItem{
 			OrderID:      order.ID,
 			InventorySKU: cartItem.InventorySKU,
 			VariantID:    cartItem.VariantID,
@@ -369,10 +370,10 @@ func (s *OrderService) Checkout(ctx context.Context, req CheckoutRequest) (*Orde
 			TotalPrice:   cartItem.TotalPrice,
 			Notes:        cartItem.Notes,
 			Metadata:     cartItem.Metadata,
-		}
-		if err := s.repo.CreateOrderItem(ctx, orderItem); err != nil {
-			s.logger.Error("failed to create order item", zap.Error(err))
-		}
+		})
+	}
+	if err := s.saveOrderLines(ctx, order, lines); err != nil {
+		return nil, err
 	}
 
 	// Record promo redemption
@@ -576,23 +577,8 @@ func (s *OrderService) CreateOrderFromItems(ctx context.Context, req CreateOrder
 		return nil, err
 	}
 
-	for _, it := range req.Items {
-		orderItem := &OrderItem{
-			OrderID:      order.ID,
-			InventorySKU: it.InventorySKU,
-			VariantID:    variantIDFromMetadata(it.Metadata), // stamped from the catalog in validateAndPriceItems
-			NameSnapshot: it.Name,
-			Quantity:     it.Quantity,
-			UnitPrice:    it.UnitPrice,
-			TotalPrice:   it.TotalPrice,
-			// Metadata was previously dropped here (unlike the cart-based and guest-checkout
-			// paths, which both persist it) — fixed so ticket/service/category/modifier
-			// snapshots survive on authenticated items-based checkout too.
-			Metadata: withModifiersMetadata(it.Metadata, it.Modifiers),
-		}
-		if err := s.repo.CreateOrderItem(ctx, orderItem); err != nil {
-			s.logger.Error("failed to create order item", zap.Error(err))
-		}
+	if err := s.saveOrderLines(ctx, order, orderLinesFromInputs(order.ID, req.Items)); err != nil {
+		return nil, err
 	}
 
 	s.createOrderEvent(ctx, order.ID, "order_created", "", string(OrderStatusPending), nil, &req.UserID, "user", "")
@@ -769,10 +755,19 @@ func (s *OrderService) BuildCheckoutResult(ctx context.Context, order *Order, cu
 	return result
 }
 
-// createOrderIntent creates a treasury payment intent for an order and records it on the order
-// (payment_intent_id column, metadata intent list). attempt 1 uses the canonical payref; later
-// attempts get their own reference so treasury creates a new intent.
+// createOrderIntent creates a treasury payment intent for an order and records it on the order.
 func (s *OrderService) createOrderIntent(ctx context.Context, order *Order, amount float64, customerEmail, customerPhone string, attempt int) (uuid.UUID, error) {
+	intentID, err := s.openOrderIntent(ctx, order, amount, customerEmail, customerPhone, attempt)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	s.recordOrderIntent(ctx, order, intentID)
+	return intentID, nil
+}
+
+// openOrderIntent creates the treasury payment intent. attempt 1 uses the canonical payref; later
+// attempts get their own reference so treasury creates a new intent.
+func (s *OrderService) openOrderIntent(ctx context.Context, order *Order, amount float64, customerEmail, customerPhone string, attempt int) (uuid.UUID, error) {
 	// Pass line items as metadata for treasury invoicing and analytics
 	lineItems := buildOrderLineItems(order)
 	lineItemsForMeta := make([]map[string]interface{}, 0, len(lineItems))
@@ -812,7 +807,12 @@ func (s *OrderService) createOrderIntent(ctx context.Context, order *Order, amou
 	if err != nil {
 		return uuid.Nil, err
 	}
-	intentID := intentResp.ResolvedID()
+	return intentResp.ResolvedID(), nil
+}
+
+// recordOrderIntent makes intentID the order's current payment intent (payment_intent_id column,
+// metadata intent list).
+func (s *OrderService) recordOrderIntent(ctx context.Context, order *Order, intentID uuid.UUID) {
 	// The poller, staff payment prompts and refunds all need to know the intent. It used to live
 	// only in the checkout response, so the poller never checked treasury and timed paid orders
 	// out on age alone when the success event was missed.
@@ -828,7 +828,6 @@ func (s *OrderService) createOrderIntent(ctx context.Context, order *Order, amou
 	} else {
 		order.Metadata = mergeMetadata(order.Metadata, intentRecordPatch(order.Metadata, intentID))
 	}
-	return intentID, nil
 }
 
 // initiateURL is the treasury pay page's public initiate route for an intent. Empty when no
@@ -1059,20 +1058,8 @@ func (s *OrderService) GuestCheckout(ctx context.Context, req GuestCheckoutReque
 	}
 
 	// Create order items
-	for _, it := range orderItems {
-		orderItem := &OrderItem{
-			OrderID:      order.ID,
-			InventorySKU: it.InventorySKU,
-			VariantID:    variantIDFromMetadata(it.Metadata), // stamped from the catalog in validateAndPriceItems
-			NameSnapshot: it.Name,
-			Quantity:     it.Quantity,
-			UnitPrice:    it.UnitPrice,
-			TotalPrice:   it.TotalPrice,
-			Metadata:     withModifiersMetadata(it.Metadata, it.Modifiers),
-		}
-		if err := s.repo.CreateOrderItem(ctx, orderItem); err != nil {
-			s.logger.Error("failed to create guest order item", zap.Error(err))
-		}
+	if err := s.saveOrderLines(ctx, order, orderLinesFromInputs(order.ID, orderItems)); err != nil {
+		return nil, err
 	}
 
 	s.createOrderEvent(ctx, order.ID, "order_created", "", string(OrderStatusPending), nil, nil, "guest", "")
@@ -1367,8 +1354,14 @@ func planTransition(order *Order, newStatus OrderStatus) transitionEffects {
 		fx.finalize = order.DeliveredAt == nil && order.CompletedAt == nil
 		if order.PaymentMethod == PaymentMethodCOD && order.PaymentStatus != PaymentStatusPaid {
 			fx.markPaid = true
-			paidAtPOS, _ := order.Metadata[metaPaidAtPOS].(bool)
-			fx.settleCOD = !paidAtPOS
+			fx.settleCOD = true
+		}
+		// A paid order whose items got dearer: the rider or the counter collected the balance.
+		if order.PaymentStatus == PaymentStatusPaid && AmountToCollect(order) > 0 {
+			fx.settleCOD = true
+		}
+		if paidAtPOS, _ := order.Metadata[metaPaidAtPOS].(bool); paidAtPOS {
+			fx.settleCOD = false
 		}
 	case OrderStatusCancelled:
 		fx.refund = order.PaymentStatus == PaymentStatusPaid && order.PaymentMethod != PaymentMethodCOD && order.GrandTotal > 0
@@ -1466,6 +1459,9 @@ func (s *OrderService) UpdateOrderStatus(ctx context.Context, tenantID, orderID 
 	if effects.settleCOD {
 		method, reference := codSettlement(order)
 		s.settleOfflinePayment(ctx, tenantID, order, method, reference)
+	} else if effects.finalize && AmountToCollect(order) == 0 {
+		// The till took the balance of a changed order; nobody may pay its open link any more.
+		s.cancelIntent(ctx, order, stringMeta(order.Metadata, metaCollectIntentID))
 	}
 	if effects.finalize {
 		s.finalizeOrder(ctx, tenantID, order)
@@ -1581,6 +1577,8 @@ func (s *OrderService) CancelOrder(ctx context.Context, tenantID, orderID uuid.U
 		s.refundCancelledPrepaidOrder(ctx, order, reason)
 		s.recordRefundOutcome(ctx, order)
 	}
+	// Nobody should pay the balance of a cancelled order.
+	s.cancelIntent(ctx, order, stringMeta(order.Metadata, metaCollectIntentID))
 
 	// Release inventory reservation if one exists. WithoutCancel keeps the tenant/auth context
 	// (see finalizeOrder); a bare context.Background() lost the tenant and the hold leaked.
@@ -1615,52 +1613,25 @@ func (s *OrderService) CancelOrder(ctx context.Context, tenantID, orderID uuid.U
 
 // refundCancelledPrepaidOrder requests a treasury refund for a cancelled order that was already
 // paid online (never for COD, which collected nothing). Best-effort: the result is stamped into
-// order.metadata (refund_status requested/failed) and payment_status flips to refunded only when
-// treasury accepted the refund.
+// order.metadata (see refundOutcome) and payment_status flips to refunded only when the money is
+// back with the customer.
 func (s *OrderService) refundCancelledPrepaidOrder(ctx context.Context, order *Order, reason string) {
 	if order.PaymentStatus != PaymentStatusPaid || order.PaymentMethod == PaymentMethodCOD || order.GrandTotal <= 0 {
-		return
-	}
-	if order.Metadata == nil {
-		order.Metadata = map[string]interface{}{}
-	}
-	var paymentID uuid.UUID
-	if pidStr, ok := order.Metadata["payment_intent_id"].(string); ok {
-		paymentID, _ = uuid.Parse(pidStr)
-	}
-	if paymentID == uuid.Nil && order.PaymentIntentID != nil {
-		paymentID = *order.PaymentIntentID
-	}
-	if s.treasuryClient == nil || paymentID == uuid.Nil {
-		order.Metadata["refund_status"] = "manual_required"
-		s.logger.Warn("cancelled prepaid order has no payment reference; refund must be done manually",
-			zap.String("order_id", order.ID.String()))
 		return
 	}
 	if reason == "" {
 		reason = "Order cancelled"
 	}
-	if _, err := s.treasuryClient.CreateRefund(ctx, treasury.RefundRequest{
-		TenantID:       order.TenantID,
-		PaymentID:      paymentID,
-		Amount:         order.GrandTotal,
-		Reason:         reason,
-		IdempotencyKey: fmt.Sprintf("refund-%s", order.ID.String()),
-	}); err != nil {
-		order.Metadata["refund_status"] = "failed"
-		s.logger.Error("refund for cancelled prepaid order failed",
-			zap.String("order_id", order.ID.String()), zap.Error(err))
-		return
-	}
-	order.Metadata["refund_status"] = "requested"
-	order.PaymentStatus = PaymentStatusRefunded
+	// The cancel stands whatever treasury answers; the failure is stamped on the order for staff.
+	_ = s.requestFullRefund(ctx, order, reason)
 }
 
 // recordRefundOutcome persists what refundCancelledPrepaidOrder decided: the refund_status stamp
-// and, when treasury accepted the refund, payment_status refunded.
+// and, when the money has moved, payment_status refunded.
 func (s *OrderService) recordRefundOutcome(ctx context.Context, order *Order) {
-	if rs := stringMeta(order.Metadata, "refund_status"); rs != "" {
-		if err := s.repo.MergeOrderMetadata(ctx, order.TenantID, order.ID, map[string]interface{}{"refund_status": rs}); err != nil {
+	if rs := stringMeta(order.Metadata, metaRefundStatus); rs != "" {
+		patch := map[string]interface{}{metaRefundStatus: rs, metaRefundParts: order.Metadata[metaRefundParts]}
+		if err := s.repo.MergeOrderMetadata(ctx, order.TenantID, order.ID, patch); err != nil {
 			s.logger.Warn("failed to record refund status", zap.String("order_id", order.ID.String()), zap.Error(err))
 		}
 	}
@@ -1859,34 +1830,11 @@ func (s *OrderService) RefundOrder(ctx context.Context, req RefundOrderRequest) 
 		return nil, ErrOrderNotRefundable
 	}
 
-	// Initiate refund via treasury-api if a treasury client is configured
-	// and the order has a payment (grand total > 0)
-	if s.treasuryClient != nil && order.GrandTotal > 0 {
-		// Look up payment intent for this order from metadata or payments module
-		// The order stores payment_intent_id in metadata after payment processing
-		var paymentID uuid.UUID
-		if order.Metadata != nil {
-			if pidStr, ok := order.Metadata["payment_intent_id"].(string); ok {
-				paymentID, _ = uuid.Parse(pidStr)
-			}
-		}
-
-		if paymentID != uuid.Nil {
-			refundReq := treasury.RefundRequest{
-				TenantID:       req.TenantID,
-				PaymentID:      paymentID,
-				Amount:         order.GrandTotal,
-				Reason:         req.Reason,
-				IdempotencyKey: fmt.Sprintf("refund-%s", req.OrderID.String()),
-			}
-
-			_, refundErr := s.treasuryClient.CreateRefund(ctx, refundReq)
-			if refundErr != nil {
-				s.logger.Error("failed to create refund via treasury",
-					zap.Error(refundErr),
-					zap.String("orderID", req.OrderID.String()))
-				return nil, fmt.Errorf("%w: %v", ErrRefundFailed, refundErr)
-			}
+	// Ask treasury to give the money back first: when it refuses, the order stays as it is and
+	// staff see treasury's reason.
+	if order.GrandTotal > 0 {
+		if refundErr := s.requestFullRefund(ctx, order, req.Reason); refundErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRefundFailed, refundErr)
 		}
 	}
 
@@ -1906,7 +1854,8 @@ func (s *OrderService) RefundOrder(ctx context.Context, req RefundOrderRequest) 
 	oldStatus := order.Status
 	now := time.Now()
 	order.Status = OrderStatusRefunded
-	order.PaymentStatus = PaymentStatusRefunded
+	// payment_status is already refunded when the money moved (requestFullRefund); until staff send
+	// a till refund by hand it stays paid and refund_status says awaiting_payout.
 	order.CancellationReason = req.Reason
 	order.CancelledAt = &now
 
@@ -2222,6 +2171,7 @@ var outletLineMetadataKeys = []string{
 // outletLinePayload renders one order line for the outlet hand-off event.
 func outletLinePayload(it OrderItem) map[string]interface{} {
 	line := map[string]interface{}{
+		"line_id":     it.ID.String(), // names the line when its items are changed later
 		"sku":         it.InventorySKU,
 		"name":        it.NameSnapshot,
 		"quantity":    it.Quantity,
@@ -2303,7 +2253,11 @@ func (s *OrderService) InitiateOrderPayment(ctx context.Context, in InitiateOrde
 	if err != nil {
 		return nil, err
 	}
-	if order.PaymentIntentID == nil || *order.PaymentIntentID == uuid.Nil {
+	intent := stringMeta(order.Metadata, metaCollectIntentID) // the balance of a changed order
+	if intent == "" && order.PaymentIntentID != nil && *order.PaymentIntentID != uuid.Nil {
+		intent = order.PaymentIntentID.String()
+	}
+	if intent == "" {
 		return nil, ErrNoPaymentIntent
 	}
 
@@ -2322,11 +2276,11 @@ func (s *OrderService) InitiateOrderPayment(ctx context.Context, in InitiateOrde
 		phone = order.DeliveryAddress.ContactPhone
 	}
 
-	resp, err := s.treasuryClient.InitiateIntentPayment(ctx, in.TenantID, order.PaymentIntentID.String(), paymentMethod, phone)
+	resp, err := s.treasuryClient.InitiateIntentPayment(ctx, in.TenantID, intent, paymentMethod, phone)
 	if err != nil {
 		s.logger.Warn("treasury initiate intent payment failed",
 			zap.String("order_id", in.OrderID.String()),
-			zap.String("intent_id", order.PaymentIntentID.String()),
+			zap.String("intent_id", intent),
 			zap.Error(err))
 		return nil, fmt.Errorf("%w: %v", ErrPaymentInitiateFailed, err)
 	}
@@ -2979,10 +2933,7 @@ func (s *OrderService) publishOrderReady(ctx context.Context, order *Order) {
 			"quantity": it.Quantity,
 		})
 	}
-	// For COD orders, set the cash collection amount
-	if order.PaymentMethod == PaymentMethodCOD {
-		data.CashOnDelivery = order.GrandTotal
-	}
+	data.CashOnDelivery = CashAtHandover(order)
 
 	// Resolve the tenant slug (ctx first, local tenant projection as fallback) so the
 	// fulfilment consumer never has to substitute the tenant UUID for the slug when

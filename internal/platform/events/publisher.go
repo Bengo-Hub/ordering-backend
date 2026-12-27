@@ -622,6 +622,13 @@ func (p *Publisher) PublishOrderRefunded(ctx context.Context, tenantID uuid.UUID
 	return p.Publish(ctx, "ordering.order.refunded", event)
 }
 
+// PublishOrderItemsChanged publishes ordering.order.items_changed: the outlet changed a placed
+// order's items, or the balance of such a change was paid. The payload is built once by the
+// ordering module, because the outlet's own request gets the same payload as its answer.
+func (p *Publisher) PublishOrderItemsChanged(ctx context.Context, tenantID, orderID uuid.UUID, payload map[string]interface{}) error {
+	return p.Publish(ctx, "ordering.order.items_changed", NewEvent("ordering.order.items_changed", orderID, tenantID, payload))
+}
+
 // --- Payment Events ---
 
 // PaymentInitiatedData represents data for payment.initiated event.

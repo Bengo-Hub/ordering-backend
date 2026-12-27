@@ -226,11 +226,17 @@ func (s *OrderService) settleOfflinePayment(ctx context.Context, tenantID uuid.U
 	if s.treasuryClient == nil || order == nil {
 		return
 	}
+	// Treasury finds the intent by the reference it was created with: payref's ORD-... form (what
+	// checkout sends), or the bare order id for intents created before payref. An order whose items
+	// changed is collected on the intent opened for that change.
+	refs := []string{payref.Build("ORD", "", tenantID, order.ID), order.ID.String()}
+	due := order.GrandTotal
+	if ref := stringMeta(order.Metadata, metaCollectRef); ref != "" {
+		refs, due = []string{ref}, floatMeta(order.Metadata, metaCollectAmount)
+	}
 	go func(oid uuid.UUID, amount float64, currency string) {
-		// Treasury finds the intent by the reference it was created with: payref's ORD-... form
-		// (what checkout sends), or the bare order id for intents created before payref.
 		var err error
-		for _, ref := range []string{payref.Build("ORD", "", tenantID, oid), oid.String()} {
+		for _, ref := range refs {
 			if _, err = s.treasuryClient.SettleCODPayment(context.WithoutCancel(ctx), treasury.SettleCODPaymentRequest{
 				TenantID:      tenantID,
 				OrderID:       ref,
@@ -244,7 +250,7 @@ func (s *OrderService) settleOfflinePayment(ctx context.Context, tenantID uuid.U
 		}
 		s.logger.Error("failed to settle tenant-collected payment in treasury",
 			zap.String("order_id", oid.String()), zap.String("method", method), zap.Error(err))
-	}(order.ID, order.GrandTotal, order.Currency)
+	}(order.ID, due, order.Currency)
 }
 
 // RecordCODCollection stamps how a cash-on-delivery order was actually paid at the door or counter

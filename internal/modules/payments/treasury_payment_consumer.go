@@ -17,7 +17,9 @@ const (
 	// used so BOTH ordering replicas can share one durable (work-queue semantics) and it survives pod
 	// restarts — unlike push durables, which fail every replica after the first with "consumer is
 	// already bound to a subscription".
-	treasuryPaymentDurable    = "ordering-treasury-pay"
+	treasuryPaymentDurable = "ordering-treasury-pay"
+	// treasuryRefundDurable follows refunds treasury could not finish on the spot.
+	treasuryRefundDurable     = "ordering-treasury-refund"
 	treasuryPaymentAckWait    = 30 * time.Second
 	treasuryPaymentMaxDeliver = 8
 	treasuryPaymentFetchBatch = 10
@@ -31,6 +33,8 @@ const (
 type TreasuryPaymentConsumer struct {
 	log              *zap.Logger
 	onPaymentSuccess PaymentSuccessFunc
+	// onRefund hears where a refund of an order stands (SetRefundHandler).
+	onRefund RefundProgressFunc
 	// hasFeature gates treasury→ordering payment sync by subscription entitlement. Nil → fail open.
 	hasFeature func(ctx context.Context, tenantID, feature string) bool
 }
@@ -43,6 +47,13 @@ func NewTreasuryPaymentConsumer(log *zap.Logger, onPaymentSuccess PaymentSuccess
 		onPaymentSuccess: onPaymentSuccess,
 	}
 }
+
+// RefundProgressFunc applies treasury's status ("succeeded", "failed", ...) of one refund
+// transaction to the order it belongs to.
+type RefundProgressFunc func(ctx context.Context, tenantID, orderID uuid.UUID, transactionID, status string) error
+
+// SetRefundHandler makes the consumer also follow treasury.refund.completed. Set before Start.
+func (c *TreasuryPaymentConsumer) SetRefundHandler(fn RefundProgressFunc) { c.onRefund = fn }
 
 // SetFeatureGate wires the subscription entitlement check used to gate payment sync.
 func (c *TreasuryPaymentConsumer) SetFeatureGate(fn func(ctx context.Context, tenantID, feature string) bool) {
@@ -65,18 +76,30 @@ func (c *TreasuryPaymentConsumer) Start(ctx context.Context, js nats.JetStreamCo
 		}
 	}
 
+	if c.onRefund != nil {
+		go func() {
+			if err := c.consume(ctx, js, "treasury.refund.completed", treasuryRefundDurable, c.handleRefund); err != nil {
+				c.log.Error("treasury refund consumer stopped", zap.Error(err))
+			}
+		}()
+	}
+	return c.consume(ctx, js, "treasury.payment.succeeded", treasuryPaymentDurable, c.handleMessage)
+}
+
+// consume pulls one subject in a loop until ctx is done.
+func (c *TreasuryPaymentConsumer) consume(ctx context.Context, js nats.JetStreamContext, subject, durable string, handle func(context.Context, *nats.Msg)) error {
 	sub, err := js.PullSubscribe(
-		"treasury.payment.succeeded",
-		treasuryPaymentDurable,
+		subject,
+		durable,
 		nats.AckExplicit(),
 		nats.AckWait(treasuryPaymentAckWait),
 		nats.MaxDeliver(treasuryPaymentMaxDeliver),
 		nats.BindStream("treasury"),
 	)
 	if err != nil {
-		return fmt.Errorf("treasury payment consumer: pull subscribe: %w", err)
+		return fmt.Errorf("treasury consumer: pull subscribe %s: %w", subject, err)
 	}
-	c.log.Info("treasury payment consumer started (pull)", zap.String("durable", treasuryPaymentDurable))
+	c.log.Info("treasury consumer started (pull)", zap.String("subject", subject), zap.String("durable", durable))
 
 	for {
 		if ctx.Err() != nil {
@@ -93,13 +116,47 @@ func (c *TreasuryPaymentConsumer) Start(ctx context.Context, js nats.JetStreamCo
 				_ = sub.Unsubscribe()
 				return nil
 			}
-			c.log.Warn("treasury payment: fetch error", zap.Error(ferr))
+			c.log.Warn("treasury consumer: fetch error", zap.String("subject", subject), zap.Error(ferr))
 			continue
 		}
 		for _, m := range msgs {
-			c.handleMessage(ctx, m)
+			handle(ctx, m)
 		}
 	}
+}
+
+// refundProgress reads an order refund out of a treasury.refund.completed event. The event fires
+// when a refund is recorded and again when it is paid out, so status says which. ok is false for
+// refunds of anything but an order.
+func refundProgress(env sharedEventEnvelope) (tenantID, orderID uuid.UUID, transactionID, status string, ok bool) {
+	if refType, _ := env.Payload["reference_type"].(string); refType != "order" {
+		return uuid.Nil, uuid.Nil, "", "", false
+	}
+	entity, _ := env.Payload["entity_id"].(string)
+	transactionID, _ = env.Payload["transaction_id"].(string)
+	status, _ = env.Payload["status"].(string)
+	tenantID, tErr := uuid.Parse(env.TenantID)
+	orderID, oErr := uuid.Parse(entity)
+	return tenantID, orderID, transactionID, status, tErr == nil && oErr == nil && transactionID != "" && status != ""
+}
+
+func (c *TreasuryPaymentConsumer) handleRefund(ctx context.Context, msg *nats.Msg) {
+	var env sharedEventEnvelope
+	if err := json.Unmarshal(msg.Data, &env); err != nil {
+		c.log.Warn("treasury refund: unmarshal failed", zap.Error(err))
+		_ = msg.Ack() // malformed, a redelivery cannot help
+		return
+	}
+	tenantID, orderID, transactionID, status, ok := refundProgress(env)
+	if ok {
+		if err := c.onRefund(ctx, tenantID, orderID, transactionID, status); err != nil {
+			c.log.Error("treasury refund: not recorded on the order (will retry)",
+				zap.String("order_id", orderID.String()), zap.Error(err))
+			_ = msg.NakWithDelay(treasuryPaymentAckWait)
+			return
+		}
+	}
+	_ = msg.Ack()
 }
 
 // sharedEventEnvelope matches the JSON of github.com/Bengo-Hub/shared-events Event (the format
