@@ -50,7 +50,7 @@ func (h *OrderHandler) registerRecap(r chi.Router, auth *identityhandler.Authent
 // @Produce json
 // @Param X-API-Key header string true "Internal service key"
 // @Param year query int true "Recap year"
-// @Success 200 {object} recap.Recap
+// @Success 200 {object} object "The shared recap shape (httpware/recap.Recap)"
 // @Success 204 "The year is not open"
 // @Router /s2s/recap/business [get]
 func (h *OrderHandler) GetBusinessRecapS2S(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +97,7 @@ func (h *OrderHandler) recapYear(r *http.Request, tenantID uuid.UUID, raw string
 // @Produce json
 // @Param year query int false "Recap year (defaults to the year in season)"
 // @Param scope query string false "business (the only scope here)"
-// @Success 200 {object} recap.Recap
+// @Success 200 {object} object "The shared recap shape (httpware/recap.Recap)"
 // @Router /admin/recap [get]
 func (h *OrderHandler) GetBusinessRecap(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := getTenantID(r)
@@ -127,7 +127,7 @@ func (h *OrderHandler) GetBusinessRecap(w http.ResponseWriter, r *http.Request) 
 // @Summary Year in Review launcher (admin)
 // @Tags Admin Orders
 // @Produce json
-// @Success 200 {object} recap.Recap
+// @Success 200 {object} object "The shared recap shape (httpware/recap.Recap)"
 // @Router /admin/recap/launcher [get]
 func (h *OrderHandler) GetRecapLauncher(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := getTenantID(r)
@@ -193,7 +193,7 @@ func (h *OrderHandler) RefreshRecap(w http.ResponseWriter, r *http.Request) {
 // @Param X-API-Key header string true "Internal service key"
 // @Param crm_contact_id query string true "MarketFlow contact id"
 // @Param year query int true "Recap year"
-// @Success 200 {object} recap.Recap
+// @Success 200 {object} object "The shared recap shape (httpware/recap.Recap)"
 // @Success 204 "No recap for this contact"
 // @Router /s2s/recap/customer [get]
 func (h *OrderHandler) GetCustomerRecap(w http.ResponseWriter, r *http.Request) {

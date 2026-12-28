@@ -41,8 +41,10 @@ type orderRepo struct {
 }
 
 func (r *orderRepo) MergeOrderMetadata(_ context.Context, _, _ uuid.UUID, patch map[string]interface{}) error {
-	r.order.Metadata = maps.Clone(r.order.Metadata)
-	maps.Copy(r.order.Metadata, patch)
+	merged := map[string]interface{}{}
+	maps.Copy(merged, r.order.Metadata)
+	maps.Copy(merged, patch)
+	r.order.Metadata = merged
 	return nil
 }
 

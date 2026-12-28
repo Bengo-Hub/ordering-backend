@@ -1294,6 +1294,34 @@ definitions:
       taxTotal:
         type: number
     type: object
+  ordering.ChangeSettlement:
+    properties:
+      amount:
+        type: number
+      error:
+        type: string
+      kind:
+        type: string
+      refunds:
+        items:
+          $ref: '#/definitions/ordering.RefundPart'
+        type: array
+      status:
+        type: string
+    type: object
+  ordering.ChangedLine:
+    properties:
+      line_id:
+        type: string
+      name:
+        type: string
+      quantity:
+        type: integer
+      sku:
+        type: string
+      total_price:
+        type: number
+    type: object
   ordering.CustomerAddress:
     properties:
       addressLine1:
@@ -1400,6 +1428,50 @@ definitions:
     - FulfillmentTypePickup
     - FulfillmentTypeDineIn
     - FulfillmentTypeScheduled
+  ordering.ItemChange:
+    properties:
+      actor_name:
+        type: string
+      added:
+        items:
+          $ref: '#/definitions/ordering.ChangedLine'
+        type: array
+      at:
+        type: string
+      key:
+        type: string
+      new_total:
+        type: number
+      old_total:
+        type: number
+      reason:
+        type: string
+      removed:
+        items:
+          $ref: '#/definitions/ordering.ChangedLine'
+        type: array
+      revision:
+        type: integer
+      settlement:
+        $ref: '#/definitions/ordering.ChangeSettlement'
+    type: object
+  ordering.ItemChangeResult:
+    properties:
+      amount_due:
+        type: number
+      change:
+        $ref: '#/definitions/ordering.ItemChange'
+      grand_total:
+        type: number
+      outlet:
+        additionalProperties: true
+        description: |-
+          Outlet is what ordering.order.items_changed carries, so the POS that asked can update its own
+          copy at once.
+        type: object
+      preview:
+        type: boolean
+    type: object
   ordering.ItemSalesSummary:
     properties:
       inventorySku:
@@ -1447,6 +1519,11 @@ definitions:
     - LoyaltyTransactionTypeBonus
   ordering.Order:
     properties:
+      balanceDue:
+        description: |-
+          BalanceDue is what a paid order still owes after its items were changed to dearer ones.
+          Computed on read.
+        type: number
       cancellationReason:
         type: string
       cancelledAt:
@@ -1737,6 +1814,7 @@ definitions:
       paymentIntentId:
         type: string
       retryUntil:
+        description: not set for the balance of a paid order
         type: string
       reused:
         type: boolean
@@ -1783,6 +1861,17 @@ definitions:
         type: string
       valid:
         type: boolean
+    type: object
+  ordering.RefundPart:
+    properties:
+      amount:
+        type: number
+      intent_id:
+        type: string
+      status:
+        type: string
+      transaction_id:
+        type: string
     type: object
   orderinghandler.AccountResponse:
     properties:
@@ -2226,92 +2315,35 @@ definitions:
           send real items yet; when Items is non-empty it's ignored (recomputed from Items instead).
         type: number
     type: object
-  paymentshandler.CreatePaymentIntentRequest:
+  orderinghandler.changeItemsRequest:
     properties:
-      amount:
+      actor_name:
+        type: string
+      add:
+        description: prices sent here are ignored; the catalog decides
+        items:
+          $ref: '#/definitions/orderinghandler.OrderItemDTO'
+        type: array
+      expected_total:
         type: number
-      currency:
-        type: string
-      description:
-        type: string
-      idempotencyKey:
-        type: string
-      orderId:
-        type: string
-      paymentMethodId:
-        type: string
-      provider:
-        type: string
-    type: object
-  paymentshandler.CreatePaymentMethodRequest:
-    properties:
-      expMonth:
-        type: integer
-      expYear:
-        type: integer
-      label:
-        type: string
-      mask:
-        type: string
-      provider:
-        type: string
-      providerToken:
-        type: string
-      setAsDefault:
+      preview:
         type: boolean
-      type:
-        type: string
-    type: object
-  paymentshandler.CreateRefundRequest:
-    properties:
-      amount:
-        type: number
-      idempotencyKey:
-        type: string
-      paymentId:
-        type: string
       reason:
         type: string
-      reasonNotes:
-        type: string
-    type: object
-  paymentshandler.ListPaymentsResponse:
-    properties:
-      data:
+      remove:
         items:
-          $ref: '#/definitions/paymentshandler.PaymentResponse'
+          properties:
+            line_id:
+              type: string
+            quantity:
+              type: integer
+            sku:
+              type: string
+          type: object
         type: array
-      limit:
-        type: integer
-      page:
-        type: integer
-      total:
-        type: integer
-    type: object
-  paymentshandler.ListRefundsResponse:
-    properties:
-      data:
-        items:
-          $ref: '#/definitions/paymentshandler.RefundResponse'
-        type: array
-      limit:
-        type: integer
-      page:
-        type: integer
-      total:
-        type: integer
-    type: object
-  paymentshandler.MpesaSTKPushRequest:
-    properties:
-      amount:
-        type: number
-      description:
-        type: string
-      idempotencyKey:
-        type: string
-      orderId:
-        type: string
-      phoneNumber:
+      settlement:
+        description: Settlement says how the customer gets the difference when a paid
+          order gets cheaper.
         type: string
     type: object
   paymentshandler.PaymentGatewayResponse:
@@ -2344,50 +2376,6 @@ definitions:
       type:
         type: string
     type: object
-  paymentshandler.PaymentIntentResponse:
-    properties:
-      amount:
-        type: number
-      clientSecret:
-        type: string
-      createdAt:
-        type: string
-      currency:
-        type: string
-      expiresAt:
-        type: string
-      id:
-        type: string
-      mpesaCheckoutRequestId:
-        type: string
-      orderId:
-        type: string
-      provider:
-        type: string
-      status:
-        type: string
-    type: object
-  paymentshandler.PaymentMethodResponse:
-    properties:
-      createdAt:
-        type: string
-      expMonth:
-        type: integer
-      expYear:
-        type: integer
-      id:
-        type: string
-      isDefault:
-        type: boolean
-      label:
-        type: string
-      mask:
-        type: string
-      provider:
-        type: string
-      type:
-        type: string
-    type: object
   paymentshandler.PaymentMethodsAggregateResponse:
     properties:
       gateways:
@@ -2400,65 +2388,8 @@ definitions:
         description: |-
           PaymentOptions is treasury's payment ladder for the checkout (context ordering); nil when
           treasury has never answered for this tenant, and the checkout keeps its default order.
-      saved_methods:
-        items:
-          $ref: '#/definitions/paymentshandler.PaymentMethodResponse'
-        type: array
       wallet:
         $ref: '#/definitions/paymentshandler.WalletSummaryResponse'
-    type: object
-  paymentshandler.PaymentResponse:
-    properties:
-      amount:
-        type: number
-      createdAt:
-        type: string
-      currency:
-        type: string
-      id:
-        type: string
-      orderId:
-        type: string
-      processedAt:
-        type: string
-      provider:
-        type: string
-      providerReceipt:
-        type: string
-      providerReference:
-        type: string
-      refundedAmount:
-        type: number
-      status:
-        type: string
-    type: object
-  paymentshandler.RefundResponse:
-    properties:
-      amount:
-        type: number
-      currency:
-        type: string
-      id:
-        type: string
-      orderId:
-        type: string
-      paymentId:
-        type: string
-      processedAt:
-        type: string
-      reason:
-        type: string
-      reasonNotes:
-        type: string
-      requestedAt:
-        type: string
-      status:
-        type: string
-    type: object
-  paymentshandler.UpdatePaymentMethodRequest:
-    properties:
-      label:
-        type: string
     type: object
   paymentshandler.WalletSummaryResponse:
     properties:
@@ -3518,75 +3449,66 @@ paths:
       summary: Set outlet booking deposit percent
       tags:
       - outlets
-  /admin/refunds:
+  /admin/recap:
     get:
+      description: The business's online year in the shared recap shape, or null when
+        that year is not open yet.
       parameters:
-      - description: Filter by payment ID
+      - description: Recap year (defaults to the year in season)
         in: query
-        name: paymentId
-        type: string
-      - description: Filter by order ID
-        in: query
-        name: orderId
-        type: string
-      - default: 20
-        description: Limit
-        in: query
-        name: limit
+        name: year
         type: integer
-      - default: 1
-        description: Page
+      - description: business (the only scope here)
         in: query
-        name: page
-        type: integer
+        name: scope
+        type: string
       produces:
       - application/json
       responses:
         "200":
-          description: OK
+          description: The shared recap shape (httpware/recap.Recap)
           schema:
-            $ref: '#/definitions/paymentshandler.ListRefundsResponse'
-      summary: List refunds
+            type: object
+      summary: Year in Review (admin)
       tags:
-      - Refunds
+      - Admin Orders
+  /admin/recap/launcher:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The shared recap shape (httpware/recap.Recap)
+          schema:
+            type: object
+      summary: Year in Review launcher (admin)
+      tags:
+      - Admin Orders
+  /admin/recap/refresh:
     post:
       consumes:
       - application/json
       parameters:
-      - description: Refund request
+      - description: '{year}'
         in: body
-        name: request
+        name: body
         required: true
         schema:
-          $ref: '#/definitions/paymentshandler.CreateRefundRequest'
-      produces:
-      - application/json
+          type: object
       responses:
-        "201":
-          description: Created
+        "202":
+          description: Accepted
           schema:
-            $ref: '#/definitions/paymentshandler.RefundResponse'
-      summary: Create refund
-      tags:
-      - Refunds
-  /admin/refunds/{refundId}:
-    get:
-      parameters:
-      - description: Refund ID
-        in: path
-        name: refundId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
+            additionalProperties:
+              type: string
+            type: object
+        "429":
+          description: Too Many Requests
           schema:
-            $ref: '#/definitions/paymentshandler.RefundResponse'
-      summary: Get refund
+            $ref: '#/definitions/handlers.ErrorResponse'
+      summary: Recompute the Year in Review (admin)
       tags:
-      - Refunds
+      - Admin Orders
   /admin/riders:
     get:
       description: The tenant's active riders from logistics (name, phone, employment
@@ -5524,7 +5446,7 @@ paths:
       - Outlets
   /payment-methods:
     get:
-      description: Aggregate of enabled gateways, wallet summary, and saved cards
+      description: Aggregate of enabled gateways, payment ladder and wallet summary
         for checkout.
       produces:
       - application/json
@@ -5536,245 +5458,6 @@ paths:
       summary: List checkout payment methods
       tags:
       - Payment Methods
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Payment method request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/paymentshandler.CreatePaymentMethodRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentMethodResponse'
-      summary: Create payment method
-      tags:
-      - Payment Methods
-  /payment-methods/{methodId}:
-    delete:
-      parameters:
-      - description: Payment Method ID
-        in: path
-        name: methodId
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-      summary: Delete payment method
-      tags:
-      - Payment Methods
-    get:
-      parameters:
-      - description: Payment Method ID
-        in: path
-        name: methodId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentMethodResponse'
-      summary: Get payment method
-      tags:
-      - Payment Methods
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: Payment Method ID
-        in: path
-        name: methodId
-        required: true
-        type: string
-      - description: Update request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/paymentshandler.UpdatePaymentMethodRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentMethodResponse'
-      summary: Update payment method
-      tags:
-      - Payment Methods
-  /payment-methods/{methodId}/default:
-    put:
-      parameters:
-      - description: Payment Method ID
-        in: path
-        name: methodId
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-      summary: Set default payment method
-      tags:
-      - Payment Methods
-  /payment-methods/default:
-    get:
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentMethodResponse'
-      summary: Get default payment method
-      tags:
-      - Payment Methods
-  /payments:
-    get:
-      parameters:
-      - description: Filter by order ID
-        in: query
-        name: orderId
-        type: string
-      - default: 20
-        description: Limit
-        in: query
-        name: limit
-        type: integer
-      - default: 1
-        description: Page
-        in: query
-        name: page
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.ListPaymentsResponse'
-      summary: List payments
-      tags:
-      - Payments
-  /payments/{paymentId}:
-    get:
-      parameters:
-      - description: Payment ID
-        in: path
-        name: paymentId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentResponse'
-      summary: Get payment
-      tags:
-      - Payments
-  /payments/intents:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Payment intent request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/paymentshandler.CreatePaymentIntentRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentIntentResponse'
-      summary: Create payment intent
-      tags:
-      - Payments
-  /payments/intents/{intentId}:
-    get:
-      parameters:
-      - description: Payment Intent ID
-        in: path
-        name: intentId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentIntentResponse'
-      summary: Get payment intent
-      tags:
-      - Payments
-  /payments/intents/{intentId}/cancel:
-    post:
-      parameters:
-      - description: Payment Intent ID
-        in: path
-        name: intentId
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-      summary: Cancel payment intent
-      tags:
-      - Payments
-  /payments/intents/{intentId}/status:
-    get:
-      parameters:
-      - description: Payment Intent ID
-        in: path
-        name: intentId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentIntentResponse'
-      summary: Check payment status
-      tags:
-      - Payments
-  /payments/mpesa/stk-push:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: M-Pesa STK Push request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/paymentshandler.MpesaSTKPushRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/paymentshandler.PaymentIntentResponse'
-      summary: Initiate M-Pesa STK Push
-      tags:
-      - Payments
   /promo-codes/apply:
     post:
       consumes:
@@ -5894,6 +5577,90 @@ paths:
       summary: Validate promo code
       tags:
       - Promo Codes
+  /s2s/orders/{orderId}/items/change:
+    post:
+      consumes:
+      - application/json
+      description: Takes items off and puts others on, then refunds the difference,
+        grants store credit or opens a balance to collect. With preview nothing is
+        saved. Requires an Idempotency-Key unless it is a preview.
+      parameters:
+      - description: Order ID
+        in: path
+        name: orderId
+        required: true
+        type: string
+      - description: Items to take off and add
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/orderinghandler.changeItemsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ordering.ItemChangeResult'
+      summary: Change a placed order's items
+      tags:
+      - S2S Orders
+  /s2s/recap/business:
+    get:
+      parameters:
+      - description: Internal service key
+        in: header
+        name: X-API-Key
+        required: true
+        type: string
+      - description: Recap year
+        in: query
+        name: year
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The shared recap shape (httpware/recap.Recap)
+          schema:
+            type: object
+        "204":
+          description: The year is not open
+      summary: Business Year in Review (S2S)
+      tags:
+      - S2S
+  /s2s/recap/customer:
+    get:
+      parameters:
+      - description: Internal service key
+        in: header
+        name: X-API-Key
+        required: true
+        type: string
+      - description: MarketFlow contact id
+        in: query
+        name: crm_contact_id
+        required: true
+        type: string
+      - description: Recap year
+        in: query
+        name: year
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The shared recap shape (httpware/recap.Recap)
+          schema:
+            type: object
+        "204":
+          description: No recap for this contact
+      summary: Customer Year in Review (S2S)
+      tags:
+      - S2S
   /status:
     get:
       description: Checks connectivity to Postgres, Redis, and NATS (if configured).
@@ -5976,70 +5743,6 @@ paths:
       summary: Update profile information
       tags:
       - Users
-  /webhooks/mpesa/callback:
-    post:
-      consumes:
-      - application/json
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Handle M-Pesa callback
-      tags:
-      - Webhooks
-  /webhooks/mpesa/confirmation:
-    post:
-      consumes:
-      - application/json
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Handle M-Pesa C2B confirmation
-      tags:
-      - Webhooks
-  /webhooks/mpesa/validation:
-    post:
-      consumes:
-      - application/json
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Handle M-Pesa C2B validation
-      tags:
-      - Webhooks
-  /webhooks/treasury:
-    post:
-      consumes:
-      - application/json
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Handle treasury webhook
-      tags:
-      - Webhooks
 schemes:
 - http
 - https

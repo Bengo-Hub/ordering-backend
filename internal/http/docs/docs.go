@@ -1178,107 +1178,93 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/refunds": {
+        "/admin/recap": {
             "get": {
+                "description": "The business's online year in the shared recap shape, or null when that year is not open yet.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "Refunds"
+                    "Admin Orders"
                 ],
-                "summary": "List refunds",
+                "summary": "Year in Review (admin)",
                 "parameters": [
                     {
-                        "type": "string",
-                        "description": "Filter by payment ID",
-                        "name": "paymentId",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filter by order ID",
-                        "name": "orderId",
-                        "in": "query"
-                    },
-                    {
                         "type": "integer",
-                        "default": 20,
-                        "description": "Limit",
-                        "name": "limit",
+                        "description": "Recap year (defaults to the year in season)",
+                        "name": "year",
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "default": 1,
-                        "description": "Page",
-                        "name": "page",
+                        "type": "string",
+                        "description": "business (the only scope here)",
+                        "name": "scope",
                         "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "The shared recap shape (httpware/recap.Recap)",
                         "schema": {
-                            "$ref": "#/definitions/paymentshandler.ListRefundsResponse"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Refunds"
-                ],
-                "summary": "Create refund",
-                "parameters": [
-                    {
-                        "description": "Refund request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.CreateRefundRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.RefundResponse"
+                            "type": "object"
                         }
                     }
                 }
             }
         },
-        "/admin/refunds/{refundId}": {
+        "/admin/recap/launcher": {
             "get": {
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "Refunds"
+                    "Admin Orders"
                 ],
-                "summary": "Get refund",
+                "summary": "Year in Review launcher (admin)",
+                "responses": {
+                    "200": {
+                        "description": "The shared recap shape (httpware/recap.Recap)",
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/recap/refresh": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin Orders"
+                ],
+                "summary": "Recompute the Year in Review (admin)",
                 "parameters": [
                     {
-                        "type": "string",
-                        "description": "Refund ID",
-                        "name": "refundId",
-                        "in": "path",
-                        "required": true
+                        "description": "{year}",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/paymentshandler.RefundResponse"
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
                         }
                     }
                 }
@@ -4179,7 +4165,7 @@ const docTemplate = `{
         },
         "/payment-methods": {
             "get": {
-                "description": "Aggregate of enabled gateways, wallet summary, and saved cards for checkout.",
+                "description": "Aggregate of enabled gateways, payment ladder and wallet summary for checkout.",
                 "produces": [
                     "application/json"
                 ],
@@ -4192,377 +4178,6 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/paymentshandler.PaymentMethodsAggregateResponse"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payment Methods"
-                ],
-                "summary": "Create payment method",
-                "parameters": [
-                    {
-                        "description": "Payment method request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.CreatePaymentMethodRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentMethodResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payment-methods/default": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payment Methods"
-                ],
-                "summary": "Get default payment method",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentMethodResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payment-methods/{methodId}": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payment Methods"
-                ],
-                "summary": "Get payment method",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Method ID",
-                        "name": "methodId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentMethodResponse"
-                        }
-                    }
-                }
-            },
-            "put": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payment Methods"
-                ],
-                "summary": "Update payment method",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Method ID",
-                        "name": "methodId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Update request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.UpdatePaymentMethodRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentMethodResponse"
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "tags": [
-                    "Payment Methods"
-                ],
-                "summary": "Delete payment method",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Method ID",
-                        "name": "methodId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    }
-                }
-            }
-        },
-        "/payment-methods/{methodId}/default": {
-            "put": {
-                "tags": [
-                    "Payment Methods"
-                ],
-                "summary": "Set default payment method",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Method ID",
-                        "name": "methodId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    }
-                }
-            }
-        },
-        "/payments": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "List payments",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Filter by order ID",
-                        "name": "orderId",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "default": 20,
-                        "description": "Limit",
-                        "name": "limit",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "default": 1,
-                        "description": "Page",
-                        "name": "page",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.ListPaymentsResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payments/intents": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "Create payment intent",
-                "parameters": [
-                    {
-                        "description": "Payment intent request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.CreatePaymentIntentRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentIntentResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payments/intents/{intentId}": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "Get payment intent",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Intent ID",
-                        "name": "intentId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentIntentResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payments/intents/{intentId}/cancel": {
-            "post": {
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "Cancel payment intent",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Intent ID",
-                        "name": "intentId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    }
-                }
-            }
-        },
-        "/payments/intents/{intentId}/status": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "Check payment status",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment Intent ID",
-                        "name": "intentId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentIntentResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payments/mpesa/stk-push": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "Initiate M-Pesa STK Push",
-                "parameters": [
-                    {
-                        "description": "M-Pesa STK Push request",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.MpesaSTKPushRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentIntentResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/payments/{paymentId}": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payments"
-                ],
-                "summary": "Get payment",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payment ID",
-                        "name": "paymentId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/paymentshandler.PaymentResponse"
                         }
                     }
                 }
@@ -4747,6 +4362,130 @@ const docTemplate = `{
                 }
             }
         },
+        "/s2s/orders/{orderId}/items/change": {
+            "post": {
+                "description": "Takes items off and puts others on, then refunds the difference, grants store credit or opens a balance to collect. With preview nothing is saved. Requires an Idempotency-Key unless it is a preview.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "S2S Orders"
+                ],
+                "summary": "Change a placed order's items",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Order ID",
+                        "name": "orderId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Items to take off and add",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/orderinghandler.changeItemsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ordering.ItemChangeResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/s2s/recap/business": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "S2S"
+                ],
+                "summary": "Business Year in Review (S2S)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Internal service key",
+                        "name": "X-API-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Recap year",
+                        "name": "year",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The shared recap shape (httpware/recap.Recap)",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "204": {
+                        "description": "The year is not open"
+                    }
+                }
+            }
+        },
+        "/s2s/recap/customer": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "S2S"
+                ],
+                "summary": "Customer Year in Review (S2S)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Internal service key",
+                        "name": "X-API-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "MarketFlow contact id",
+                        "name": "crm_contact_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Recap year",
+                        "name": "year",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The shared recap shape (httpware/recap.Recap)",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "204": {
+                        "description": "No recap for this contact"
+                    }
+                }
+            }
+        },
         "/status": {
             "get": {
                 "description": "Checks connectivity to Postgres, Redis, and NATS (if configured).",
@@ -4870,106 +4609,6 @@ const docTemplate = `{
                         "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/webhooks/mpesa/callback": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Webhooks"
-                ],
-                "summary": "Handle M-Pesa callback",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/webhooks/mpesa/confirmation": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Webhooks"
-                ],
-                "summary": "Handle M-Pesa C2B confirmation",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/webhooks/mpesa/validation": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Webhooks"
-                ],
-                "summary": "Handle M-Pesa C2B validation",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/webhooks/treasury": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Webhooks"
-                ],
-                "summary": "Handle treasury webhook",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
                         }
                     }
                 }
@@ -6991,6 +6630,49 @@ const docTemplate = `{
                 }
             }
         },
+        "ordering.ChangeSettlement": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "refunds": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ordering.RefundPart"
+                    }
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "ordering.ChangedLine": {
+            "type": "object",
+            "properties": {
+                "line_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "quantity": {
+                    "type": "integer"
+                },
+                "sku": {
+                    "type": "string"
+                },
+                "total_price": {
+                    "type": "number"
+                }
+            }
+        },
         "ordering.CustomerAddress": {
             "type": "object",
             "properties": {
@@ -7149,6 +6831,69 @@ const docTemplate = `{
                 "FulfillmentTypeScheduled"
             ]
         },
+        "ordering.ItemChange": {
+            "type": "object",
+            "properties": {
+                "actor_name": {
+                    "type": "string"
+                },
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ordering.ChangedLine"
+                    }
+                },
+                "at": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "new_total": {
+                    "type": "number"
+                },
+                "old_total": {
+                    "type": "number"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ordering.ChangedLine"
+                    }
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "settlement": {
+                    "$ref": "#/definitions/ordering.ChangeSettlement"
+                }
+            }
+        },
+        "ordering.ItemChangeResult": {
+            "type": "object",
+            "properties": {
+                "amount_due": {
+                    "type": "number"
+                },
+                "change": {
+                    "$ref": "#/definitions/ordering.ItemChange"
+                },
+                "grand_total": {
+                    "type": "number"
+                },
+                "outlet": {
+                    "description": "Outlet is what ordering.order.items_changed carries, so the POS that asked can update its own\ncopy at once.",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "preview": {
+                    "type": "boolean"
+                }
+            }
+        },
         "ordering.ItemSalesSummary": {
             "type": "object",
             "properties": {
@@ -7216,6 +6961,10 @@ const docTemplate = `{
         "ordering.Order": {
             "type": "object",
             "properties": {
+                "balanceDue": {
+                    "description": "BalanceDue is what a paid order still owes after its items were changed to dearer ones.\nComputed on read.",
+                    "type": "number"
+                },
                 "cancellationReason": {
                     "type": "string"
                 },
@@ -7622,6 +7371,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "retryUntil": {
+                    "description": "not set for the balance of a paid order",
                     "type": "string"
                 },
                 "reused": {
@@ -7683,6 +7433,23 @@ const docTemplate = `{
                 },
                 "valid": {
                     "type": "boolean"
+                }
+            }
+        },
+        "ordering.RefundPart": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "intent_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "transaction_id": {
+                    "type": "string"
                 }
             }
         },
@@ -8344,137 +8111,47 @@ const docTemplate = `{
                 }
             }
         },
-        "paymentshandler.CreatePaymentIntentRequest": {
+        "orderinghandler.changeItemsRequest": {
             "type": "object",
             "properties": {
-                "amount": {
+                "actor_name": {
+                    "type": "string"
+                },
+                "add": {
+                    "description": "prices sent here are ignored; the catalog decides",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/orderinghandler.OrderItemDTO"
+                    }
+                },
+                "expected_total": {
                     "type": "number"
                 },
-                "currency": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "idempotencyKey": {
-                    "type": "string"
-                },
-                "orderId": {
-                    "type": "string"
-                },
-                "paymentMethodId": {
-                    "type": "string"
-                },
-                "provider": {
-                    "type": "string"
-                }
-            }
-        },
-        "paymentshandler.CreatePaymentMethodRequest": {
-            "type": "object",
-            "properties": {
-                "expMonth": {
-                    "type": "integer"
-                },
-                "expYear": {
-                    "type": "integer"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "mask": {
-                    "type": "string"
-                },
-                "provider": {
-                    "type": "string"
-                },
-                "providerToken": {
-                    "type": "string"
-                },
-                "setAsDefault": {
+                "preview": {
                     "type": "boolean"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "paymentshandler.CreateRefundRequest": {
-            "type": "object",
-            "properties": {
-                "amount": {
-                    "type": "number"
-                },
-                "idempotencyKey": {
-                    "type": "string"
-                },
-                "paymentId": {
-                    "type": "string"
                 },
                 "reason": {
                     "type": "string"
                 },
-                "reasonNotes": {
-                    "type": "string"
-                }
-            }
-        },
-        "paymentshandler.ListPaymentsResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
+                "remove": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/paymentshandler.PaymentResponse"
+                        "type": "object",
+                        "properties": {
+                            "line_id": {
+                                "type": "string"
+                            },
+                            "quantity": {
+                                "type": "integer"
+                            },
+                            "sku": {
+                                "type": "string"
+                            }
+                        }
                     }
                 },
-                "limit": {
-                    "type": "integer"
-                },
-                "page": {
-                    "type": "integer"
-                },
-                "total": {
-                    "type": "integer"
-                }
-            }
-        },
-        "paymentshandler.ListRefundsResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/paymentshandler.RefundResponse"
-                    }
-                },
-                "limit": {
-                    "type": "integer"
-                },
-                "page": {
-                    "type": "integer"
-                },
-                "total": {
-                    "type": "integer"
-                }
-            }
-        },
-        "paymentshandler.MpesaSTKPushRequest": {
-            "type": "object",
-            "properties": {
-                "amount": {
-                    "type": "number"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "idempotencyKey": {
-                    "type": "string"
-                },
-                "orderId": {
-                    "type": "string"
-                },
-                "phoneNumber": {
+                "settlement": {
+                    "description": "Settlement says how the customer gets the difference when a paid order gets cheaper.",
                     "type": "string"
                 }
             }
@@ -8514,73 +8191,6 @@ const docTemplate = `{
                 }
             }
         },
-        "paymentshandler.PaymentIntentResponse": {
-            "type": "object",
-            "properties": {
-                "amount": {
-                    "type": "number"
-                },
-                "clientSecret": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "currency": {
-                    "type": "string"
-                },
-                "expiresAt": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "mpesaCheckoutRequestId": {
-                    "type": "string"
-                },
-                "orderId": {
-                    "type": "string"
-                },
-                "provider": {
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                }
-            }
-        },
-        "paymentshandler.PaymentMethodResponse": {
-            "type": "object",
-            "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "expMonth": {
-                    "type": "integer"
-                },
-                "expYear": {
-                    "type": "integer"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "isDefault": {
-                    "type": "boolean"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "mask": {
-                    "type": "string"
-                },
-                "provider": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
         "paymentshandler.PaymentMethodsAggregateResponse": {
             "type": "object",
             "properties": {
@@ -8598,95 +8208,8 @@ const docTemplate = `{
                         }
                     ]
                 },
-                "saved_methods": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/paymentshandler.PaymentMethodResponse"
-                    }
-                },
                 "wallet": {
                     "$ref": "#/definitions/paymentshandler.WalletSummaryResponse"
-                }
-            }
-        },
-        "paymentshandler.PaymentResponse": {
-            "type": "object",
-            "properties": {
-                "amount": {
-                    "type": "number"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "currency": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "orderId": {
-                    "type": "string"
-                },
-                "processedAt": {
-                    "type": "string"
-                },
-                "provider": {
-                    "type": "string"
-                },
-                "providerReceipt": {
-                    "type": "string"
-                },
-                "providerReference": {
-                    "type": "string"
-                },
-                "refundedAmount": {
-                    "type": "number"
-                },
-                "status": {
-                    "type": "string"
-                }
-            }
-        },
-        "paymentshandler.RefundResponse": {
-            "type": "object",
-            "properties": {
-                "amount": {
-                    "type": "number"
-                },
-                "currency": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "orderId": {
-                    "type": "string"
-                },
-                "paymentId": {
-                    "type": "string"
-                },
-                "processedAt": {
-                    "type": "string"
-                },
-                "reason": {
-                    "type": "string"
-                },
-                "reasonNotes": {
-                    "type": "string"
-                },
-                "requestedAt": {
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                }
-            }
-        },
-        "paymentshandler.UpdatePaymentMethodRequest": {
-            "type": "object",
-            "properties": {
-                "label": {
-                    "type": "string"
                 }
             }
         },
