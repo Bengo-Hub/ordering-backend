@@ -15,7 +15,7 @@ This document provides detailed integration information for all external service
 | **Auth Service** | REST + Events + JWT | ✅ Implemented | `shared-auth-client` library, event handlers |
 | **Treasury Service** | REST + Webhooks | ✅ Implemented | `internal/platform/treasury/client.go`, webhook handlers |
 | **Logistics Service** | REST + Webhooks | ✅ Implemented | `internal/platform/logistics/client.go`, webhook handlers |
-| **Notifications Service** | REST + Events | ✅ Implemented | `internal/platform/notifications/client.go`, local module |
+| **Notifications Service** | Events | ✅ Implemented | `internal/platform/events/publisher.go` |
 | **Inventory Service** | REST + Events | ✅ Implemented | `internal/platform/inventory/client.go` (inventory-api MVP live with 8 endpoints) |
 | **POS Service** | Events + S2S REST | ✅ Implemented | Online order handoff to the KDS (`ordering.order.confirmed`, `awaiting_acceptance`, `status.changed`), kitchen status back (`pos.online_order.preparing`, `pos.kds.order.ready`, `pos.online_order.collected`), catalog sync, `/s2s/orders` |
 | **Google Business Profile** | Review link only (S2S read, cached) | Moved to MarketFlow on 20 December 2026. Ordering reads the review link from its own config or auth-api; a one-off export for MarketFlow stays until 10 January 2027 |
@@ -44,13 +44,11 @@ This document provides detailed integration information for all external service
 - `internal/platform/treasury/client.go` - Treasury service REST client
 - `internal/platform/logistics/client.go` - Logistics service REST client
 - `internal/platform/inventory/client.go` - Inventory service REST client
-- `internal/platform/notifications/client.go` - Notifications service REST client
 - `internal/platform/events/publisher.go` - NATS event publisher
 - `internal/platform/events/subscriber.go` - NATS event subscriber
 
 **Webhook Endpoints:**
-- `POST /api/v1/webhooks/treasury` - Treasury payment events
-- `POST /api/v1/webhooks/mpesa/*` - M-Pesa callbacks
+- None for payments: treasury's results arrive as the events `treasury.payment.succeeded` and `treasury.refund.completed`
 - `POST /api/v1/webhooks/logistics` - Logistics task events
 - `POST /api/v1/integrations/google/pubsub` - Google new-review pushes (Google-signed OIDC token; 404 until set up)
 
@@ -61,11 +59,13 @@ This document provides detailed integration information for all external service
 - `ordering.order.ready`, `ordering.order.out_for_delivery`, `ordering.order.for_pickup` - Ready, on its way, ready to collect
 - `ordering.order.delivered`, `ordering.order.completed` - Finished (carry `google_review_url` for the order email)
 - `ordering.order.cancelled`, `ordering.order.refunded`, `ordering.order.payment_confirmed`
+- `ordering.order.items_changed` - The outlet changed a placed order (→ POS, logistics, customer message)
+- `ordering.order.refund_paid` - The money of one refund went out (`amount`, `transaction_id`, the customer's contacts). This is the customer's refund message; `ordering.order.refunded` only says that staff refunded the order, and the money may still have to be sent
 - `ordering.payment.initiated`, `ordering.payment.completed`, `ordering.payment.failed`
 - `ordering.loyalty.points_awarded` - Loyalty points earned
 - `ordering.catalog.updated` - Catalog changes (→ POS sync)
 
-**Events Consumed from POS** (stream `pos`): `pos.online_order.preparing`, `pos.kds.order.ready` (moves the order to ready), `pos.online_order.collected`.
+**Events Consumed from POS** (stream `pos`): `pos.online_order.received` (the till has a copy of the order, see "Stock of an online order"), `pos.online_order.preparing`, `pos.kds.order.ready` (moves the order to ready), `pos.online_order.collected`.
 
 ---
 
@@ -231,34 +231,14 @@ Since 2026-10-17 images live on the shared platform object storage (Cloudflare R
 
 ### Notifications Service
 
-**Integration Type**: Events (NATS) + REST API
+**Integration Type**: Events (NATS)
 
-**Use Cases**:
-- Order confirmation notifications
-- Order status updates
-- Delivery ETA notifications
-- Loyalty point notifications
-- Marketing campaigns
-
-**REST API Usage**:
-- `POST /v1/{tenantId}/notifications/messages` - Send notification
-- `GET /v1/{tenantId}/templates` - Get notification templates
-- `GET /v1/{tenantId}/preferences` - Get user notification preferences
-
-**Events Published**:
-- `cafe.order.created` - Trigger order confirmation notification
-- `cafe.order.status.changed` - Trigger status update notification
-- `cafe.order.ready` - Notify customer order ready
-- `cafe.loyalty.points_awarded` - Send loyalty notification
-
-**Events Consumed**:
-- `notifications.delivery.completed` - Track notification delivery
-- `notifications.delivery.failed` - Handle delivery failures
-
-**Configuration**:
-- Notifications service base URL: `NOTIFICATIONS_SERVICE_BASE_URL` (environment variable)
-- Event transport: NATS JetStream
-- Retry policy: Exponential backoff (3 retries)
+ordering publishes `ordering.order.*` through the outbox and notifications-api decides who gets which
+message on which channel. ordering calls no notifications route and keeps no templates, message log or
+preferences. Its own `/notifications/templates`, `/events` and `/preferences` routes were removed on
+28 December 2026: nothing was stored behind them, so a saved preference was silently lost, and no app
+called them. The events that lead to a customer message are listed in notifications-api
+`docs/integrations.md` under Ordering-Backend.
 
 ### Treasury App
 
@@ -399,18 +379,17 @@ This pattern applies to ALL services (logistics, inventory, POS, notifications, 
 - Low-stock alerts
 
 **REST API Usage**:
-- `GET /api/v1/inventory/items/{sku}` - Get stock availability
-- `POST /api/v1/inventory/reservations` - Reserve stock for order
-- `GET /api/v1/inventory/recipes/{id}` - Get recipe details
+- `POST /v1/{tenant}/inventory/reservations` - Hold the stock of an order at checkout, in the warehouse of the order's outlet
+- `POST /v1/{tenant}/inventory/reservations/{id}/release` - Give the hold back
+- `POST /v1/{tenant}/inventory/consumption` - Deduct the goods of an order that never reached a till
 
-**Events Consumed**:
-- `inventory.stock.updated` - Update menu item availability
-- `inventory.stock.low` - Handle low-stock alerts
-- `inventory.reservation.confirmed` - Confirm stock reservation
+**Events Consumed**: `inventory.stock.out`, `inventory.stock.in` and `inventory.stock.updated` keep the menu's availability fresh.
 
-**Events Published**:
-- `cafe.order.placed` - Trigger stock reservation
-- `cafe.order.cancelled` - Release stock reservation
+**Stock of an online order** (2026-12-28, `internal/modules/ordering/stock_settlement.go`). The goods leave stock once:
+- pos-api publishes `pos.online_order.received` when it has made its copy of the order. ordering-backend notes the till's order id in the order metadata (`till_order_id`).
+- When such an order is finished, the till's own sale (`pos.sale.finalized`) takes the goods and ordering-backend only releases the hold.
+- An order without a till copy is deducted by ordering-backend with the plain sold items (key `ordering-consume-<order id>`), then the hold is released. inventory-api explodes the recipes. When the deduction fails, the hold stays, so the goods are not offered again.
+- Before this, both sides deducted, so every finished online order left stock twice.
 
 **Configuration**:
 - Inventory service base URL: `INVENTORY_SERVICE_BASE_URL` (environment variable)
@@ -446,6 +425,7 @@ progress comes back to the customer's order page.
   `ordering.order.for_pickup`; the confirmed event covers pickup.
 
 **POS to ordering** (`internal/modules/ordering/pos_event_consumer.go`, stream `pos`):
+- `pos.online_order.received` says the till has a copy of the order, so its sale takes the stock.
 - `pos.online_order.preparing` moves the order to preparing.
 - `pos.kds.order.ready`, published once every KDS ticket of the order is ready, moves it to ready.
 - `pos.online_order.collected` closes a collected pickup order.
@@ -940,7 +920,7 @@ signed-in customer whose account has no phone used to get no WhatsApp at all.
 Every status change (admin, POS S2S, pos.* and logistics.task.* consumers) goes through
 `OrderService.UpdateOrderStatus`, and cancellations through `CancelOrder`. Both decide the
 transition's effects first (`planTransition`: COD paid flag and treasury settlement, loyalty and
-stock consumption, prepaid refund, reservation release), write the status with a compare-and-set
+stock settlement, prepaid refund, reservation release), write the status with a compare-and-set
 on the previous status, and run the effects only when that write won. Logistics publishes both
 `task.delivered` and `task.completed` for one drop-off, and JetStream redelivers; only one handler
 ever finalizes the order. A rejection through `PUT /admin/orders/{id}/status` with `cancelled` is

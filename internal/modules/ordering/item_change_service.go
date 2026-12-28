@@ -81,7 +81,7 @@ func (s *OrderService) ChangeOrderItems(ctx context.Context, in ItemChangeInput)
 	}
 
 	// Hold the added items first: when they are sold out nothing has changed yet.
-	extraHold, err := s.reserveStockForOrderItems(ctx, order.TenantID, order.ID, stockLines(plan.added), in.Key+"-added")
+	extraHold, err := s.reserveStockForOrderItems(ctx, order.TenantID, order.OutletID, order.ID, stockLines(plan.added), in.Key+"-added")
 	if err != nil {
 		return nil, err
 	}
@@ -328,8 +328,8 @@ func (s *OrderService) balanceIntent(ctx context.Context, order *Order) (id uuid
 	if err != nil {
 		return uuid.Nil, "", err
 	}
-	if st.Status == "succeeded" {
-		s.RecordPaidIntent(ctx, order.TenantID, order.ID, id)
+	if st.Status == "succeeded" && !s.takePaidIntent(ctx, order, id, st) {
+		return id, intentPaidShort, nil
 	}
 	return id, st.Status, nil
 }
@@ -350,7 +350,7 @@ func (s *OrderService) balancePayment(ctx context.Context, order *Order) (*Payme
 		return nil, ErrPaymentAlreadyCompleted
 	case status == "processing":
 		return nil, ErrPaymentInFlight
-	case status != "pending": // failed or cancelled: treasury may refuse another payment on it
+	case status != "pending": // failed, cancelled or paid short: it cannot take another payment
 		reused = false
 		id, err = s.openBalanceIntent(ctx, order, due, append(stringSliceMeta(order.Metadata, metaCollectFailed), id.String()))
 	}
@@ -376,9 +376,11 @@ func (s *OrderService) cancelIntent(ctx context.Context, order *Order, intentID 
 	}
 }
 
-// OrderBalance is what the counter checks before handing an order over.
+// OrderBalance is what the counter checks before handing an order over. Status lets the till skip an
+// order that was cancelled before its confirmation got through.
 type OrderBalance struct {
 	OrderID       uuid.UUID     `json:"order_id"`
+	Status        OrderStatus   `json:"status"`
 	PaymentStatus PaymentStatus `json:"payment_status"`
 	GrandTotal    float64       `json:"grand_total"`
 	AmountDue     float64       `json:"amount_due"`
@@ -403,7 +405,7 @@ func (s *OrderService) CheckOrderBalance(ctx context.Context, tenantID, orderID 
 			}
 		}
 	}
-	return &OrderBalance{OrderID: order.ID, PaymentStatus: order.PaymentStatus, GrandTotal: order.GrandTotal, AmountDue: AmountToCollect(order)}, nil
+	return &OrderBalance{OrderID: order.ID, Status: order.Status, PaymentStatus: order.PaymentStatus, GrandTotal: order.GrandTotal, AmountDue: AmountToCollect(order)}, nil
 }
 
 // balancePaid tells the outlet that the balance of a changed order came in.
@@ -484,7 +486,7 @@ func itemsChangedPayload(order *Order, change ItemChange) map[string]interface{}
 
 // moveReservation swaps the order's stock hold for one that matches its new lines. The old holds go
 // first, so the last unit of an item that stays is not counted against itself. Without a new hold
-// the hand-over deducts the lines directly (finalizeOrder).
+// the goods can still be sold elsewhere until the hand-over takes them out of stock (settleStock).
 func (s *OrderService) moveReservation(ctx context.Context, order *Order, holds []*uuid.UUID, key string) {
 	if s.inventoryClient == nil {
 		return
@@ -493,7 +495,7 @@ func (s *OrderService) moveReservation(ctx context.Context, order *Order, holds 
 	for _, id := range holds {
 		s.releaseOrderReservation(ctx, hold(id), "order_items_changed")
 	}
-	id, err := s.reserveStockForOrderItems(ctx, order.TenantID, order.ID, stockLines(order.Items), key)
+	id, err := s.reserveStockForOrderItems(ctx, order.TenantID, order.OutletID, order.ID, stockLines(order.Items), key)
 	if err != nil || id == nil {
 		s.logger.Warn("changed order has no stock hold; its stock is deducted at hand-over",
 			zap.String("order_id", order.ID.String()), zap.Error(err))

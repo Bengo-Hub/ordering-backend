@@ -75,7 +75,7 @@ Specific backend tasks:
 **Owner**: Backend
 
 - [x] Verify treasury webhook endpoint `POST /v1/webhooks/treasury` with HMAC validation (path: `POST /api/v1/{tenant}/webhooks/treasury`; HMAC-SHA256 in `internal/platform/treasury/webhook.go`)
-- [x] Verify M-Pesa callback endpoint `POST /v1/webhooks/mpesa/*` handles STK push result
+- [x] Verify M-Pesa callback endpoint `POST /v1/webhooks/mpesa/*` handles STK push result (both webhook routes were removed on 2026-12-28: treasury sends events instead, see sprint 4)
 - [ ] Implement payment status polling fallback (in case webhook is delayed)
 - [ ] Test: successful payment, failed payment, timeout, duplicate webhook
 - [ ] Verify outbox publisher is running and processing payment events

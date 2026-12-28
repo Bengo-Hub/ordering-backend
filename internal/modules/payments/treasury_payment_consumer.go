@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"go.uber.org/zap"
+
+	"github.com/bengobox/ordering-backend/internal/platform/treasury"
 )
 
 const (
@@ -48,9 +51,8 @@ func NewTreasuryPaymentConsumer(log *zap.Logger, onPaymentSuccess PaymentSuccess
 	}
 }
 
-// RefundProgressFunc applies treasury's status ("succeeded", "failed", ...) of one refund
-// transaction to the order it belongs to.
-type RefundProgressFunc func(ctx context.Context, tenantID, orderID uuid.UUID, transactionID, status string) error
+// RefundProgressFunc applies treasury's news about one refund to the order it belongs to.
+type RefundProgressFunc func(ctx context.Context, tenantID, orderID uuid.UUID, news treasury.RefundNews) error
 
 // SetRefundHandler makes the consumer also follow treasury.refund.completed. Set before Start.
 func (c *TreasuryPaymentConsumer) SetRefundHandler(fn RefundProgressFunc) { c.onRefund = fn }
@@ -125,19 +127,22 @@ func (c *TreasuryPaymentConsumer) consume(ctx context.Context, js nats.JetStream
 	}
 }
 
-// refundProgress reads an order refund out of a treasury.refund.completed event. The event fires
-// when a refund is recorded and again when it is paid out, so status says which. ok is false for
+// refundProgress reads an order refund out of a treasury.refund.completed event. ok is false for
 // refunds of anything but an order.
-func refundProgress(env sharedEventEnvelope) (tenantID, orderID uuid.UUID, transactionID, status string, ok bool) {
-	if refType, _ := env.Payload["reference_type"].(string); refType != "order" {
-		return uuid.Nil, uuid.Nil, "", "", false
+func refundProgress(env sharedEventEnvelope) (tenantID, orderID uuid.UUID, news treasury.RefundNews, ok bool) {
+	str := func(key string) string {
+		s, _ := env.Payload[key].(string)
+		return s
 	}
-	entity, _ := env.Payload["entity_id"].(string)
-	transactionID, _ = env.Payload["transaction_id"].(string)
-	status, _ = env.Payload["status"].(string)
+	if str("reference_type") != "order" {
+		return uuid.Nil, uuid.Nil, news, false
+	}
+	amount, _ := strconv.ParseFloat(str("amount"), 64) // treasury sends decimals as text
+	news = treasury.RefundNews{TransactionID: str("transaction_id"), Status: str("status"), Amount: amount,
+		Currency: str("currency"), Reason: str("reason")}
 	tenantID, tErr := uuid.Parse(env.TenantID)
-	orderID, oErr := uuid.Parse(entity)
-	return tenantID, orderID, transactionID, status, tErr == nil && oErr == nil && transactionID != "" && status != ""
+	orderID, oErr := uuid.Parse(str("entity_id"))
+	return tenantID, orderID, news, tErr == nil && oErr == nil && news.TransactionID != "" && news.Status != ""
 }
 
 func (c *TreasuryPaymentConsumer) handleRefund(ctx context.Context, msg *nats.Msg) {
@@ -147,9 +152,9 @@ func (c *TreasuryPaymentConsumer) handleRefund(ctx context.Context, msg *nats.Ms
 		_ = msg.Ack() // malformed, a redelivery cannot help
 		return
 	}
-	tenantID, orderID, transactionID, status, ok := refundProgress(env)
+	tenantID, orderID, news, ok := refundProgress(env)
 	if ok {
-		if err := c.onRefund(ctx, tenantID, orderID, transactionID, status); err != nil {
+		if err := c.onRefund(ctx, tenantID, orderID, news); err != nil {
 			c.log.Error("treasury refund: not recorded on the order (will retry)",
 				zap.String("order_id", orderID.String()), zap.Error(err))
 			_ = msg.NakWithDelay(treasuryPaymentAckWait)
@@ -231,11 +236,13 @@ func (c *TreasuryPaymentConsumer) handleMessage(ctx context.Context, msg *nats.M
 		if err := c.onPaymentSuccess(ctx, tenantID, orderID, paidIntentID(env)); err != nil {
 			c.log.Error("treasury payment: confirm order failed (will retry)",
 				zap.String("order_id", orderID.String()), zap.Error(err))
-			_ = msg.Nak()
+			// With a pause: confirming asks treasury for the amount, and eight tries in one second
+			// would all meet the same outage.
+			_ = msg.NakWithDelay(treasuryPaymentAckWait)
 			return
 		}
 	}
-	c.log.Info("order confirmed from treasury.payment.succeeded",
+	c.log.Info("treasury.payment.succeeded handled",
 		zap.String("order_id", orderID.String()), zap.String("tenant_id", tenantID.String()))
 	_ = msg.Ack()
 }

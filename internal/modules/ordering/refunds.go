@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/bengobox/ordering-backend/internal/platform/events"
 	"github.com/bengobox/ordering-backend/internal/platform/treasury"
 )
 
@@ -184,24 +185,67 @@ func refundProgressPatch(meta map[string]interface{}, transactionID, status stri
 	return nil
 }
 
-// RecordRefundProgress applies treasury's news about a refund to the order. Idempotent.
-func (s *OrderService) RecordRefundProgress(ctx context.Context, tenantID, orderID uuid.UUID, transactionID, treasuryStatus string) error {
-	status, _ := refundOutcome(treasuryStatus)
+// RecordRefundProgress applies treasury's news about a refund to the order, and tells the customer
+// once the money has gone out. Idempotent.
+func (s *OrderService) RecordRefundProgress(ctx context.Context, tenantID, orderID uuid.UUID, news treasury.RefundNews) error {
+	status, moneyReturned := refundOutcome(news.Status)
 	wrote, err := s.repo.MergeOrderMetadataIf(ctx, tenantID, orderID, func(cur OrderSnapshot) map[string]interface{} {
-		return refundProgressPatch(cur.Metadata, transactionID, status)
+		return refundProgressPatch(cur.Metadata, news.TransactionID, status)
 	})
-	if err != nil || !wrote {
+	// Nothing written can still be news for the customer: the gateway paid while we asked, or staff
+	// made the refund in treasury and the order does not know it.
+	if err != nil || (!wrote && !moneyReturned) {
 		return err
 	}
 	order, err := s.repo.GetOrder(ctx, tenantID, orderID)
 	if err != nil {
 		return err
 	}
-	s.createOrderEvent(ctx, orderID, "refund_"+status, "", "", map[string]interface{}{"transaction_id": transactionID}, nil, "system", "")
+	if moneyReturned {
+		s.publishRefundPaid(ctx, order, news)
+	}
+	if !wrote {
+		return nil
+	}
+	s.createOrderEvent(ctx, orderID, "refund_"+status, "", "", map[string]interface{}{"transaction_id": news.TransactionID}, nil, "system", "")
 	if stringMeta(order.Metadata, metaRefundStatus) != RefundStatusCompleted || order.PaymentStatus != PaymentStatusPaid {
 		return nil
 	}
 	order.PaymentStatus = PaymentStatusRefunded
 	_, err = s.repo.UpdatePaymentStatusAtomic(ctx, tenantID, orderID, PaymentStatusPaid, order)
 	return err
+}
+
+// publishRefundPaid emits ordering.order.refund_paid, the customer's message that their money is on
+// its way back. An order can have several refunds, and treasury's news can arrive twice, so the
+// refund's own id tells them apart.
+func (s *OrderService) publishRefundPaid(ctx context.Context, order *Order, news treasury.RefundNews) {
+	if s.eventPublisher == nil {
+		return
+	}
+	payload := refundPaidPayload(order, s.orderContactInfo(ctx, order), news)
+	if err := s.eventPublisher.PublishOrderRefundPaid(events.WithCRMContact(ctx, order.CrmContactID), order.TenantID, order.ID, payload); err != nil {
+		s.logger.Warn("publish order.refund_paid failed; the customer was not told",
+			zap.String("order_id", order.ID.String()), zap.String("transaction_id", news.TransactionID), zap.Error(err))
+	}
+}
+
+func refundPaidPayload(order *Order, ci contactInfo, news treasury.RefundNews) map[string]interface{} {
+	currency := news.Currency
+	if currency == "" {
+		currency = order.Currency
+	}
+	return map[string]interface{}{
+		"order_id":       order.ID.String(),
+		"order_number":   order.OrderNumber,
+		"tenant_id":      order.TenantID.String(),
+		"outlet_id":      order.OutletID.String(),
+		"transaction_id": news.TransactionID,
+		"amount":         news.Amount,
+		"currency":       currency,
+		"reason":         news.Reason,
+		"customer_name":  ci.Name,
+		"customer_email": ci.Email,
+		"customer_phone": ci.Phone,
+	}
 }

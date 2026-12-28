@@ -1,6 +1,27 @@
 package ordering
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/bengobox/ordering-backend/internal/platform/treasury"
+)
+
+// The customer hears the amount of this refund, not the order's total: a change of items gives back
+// only the difference.
+func TestRefundPaidPayload(t *testing.T) {
+	order := &Order{ID: uuid.New(), TenantID: uuid.New(), OutletID: uuid.New(), OrderNumber: "000042", Currency: "KES", GrandTotal: 1400}
+	got := refundPaidPayload(order, contactInfo{Name: "Amina", Phone: "0700000000"}, treasury.RefundNews{TransactionID: "t1", Status: "succeeded", Amount: 200})
+	for key, want := range map[string]interface{}{
+		"order_id": order.ID.String(), "order_number": "000042", "outlet_id": order.OutletID.String(),
+		"transaction_id": "t1", "amount": 200.0, "currency": "KES", "customer_name": "Amina", "customer_phone": "0700000000",
+	} {
+		if got[key] != want {
+			t.Errorf("%s = %v, want %v", key, got[key], want)
+		}
+	}
+}
 
 // A refund treasury recorded and the gateway then refused needs a new idempotency key: treasury
 // answers the old one with the refused refund and no money would ever move.

@@ -1,5 +1,7 @@
 # Sprint 6 - Notifications & Ops
 
+> **Update 28 December 2026.** The notifications module described below (tables, `/notifications/*` routes, preferences and the REST client) no longer exists here. notifications-api owns messages, templates and preferences and reads ordering's events. The tables went first and the routes kept answering without storing anything, so they were removed. SLA and the order events are still in place.
+
 **Duration**: Weeks 12-13
 **Status**: ✅ Complete (January 2026)
 

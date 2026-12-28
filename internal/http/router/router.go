@@ -22,7 +22,6 @@ import (
 	fulfilmenthandler "github.com/bengobox/ordering-backend/internal/http/handlers/fulfilment"
 	identityhandler "github.com/bengobox/ordering-backend/internal/http/handlers/identity"
 	marketplacehandler "github.com/bengobox/ordering-backend/internal/http/handlers/marketplace"
-	notificationshandler "github.com/bengobox/ordering-backend/internal/http/handlers/notifications"
 	orderinghandler "github.com/bengobox/ordering-backend/internal/http/handlers/ordering"
 	paymentshandler "github.com/bengobox/ordering-backend/internal/http/handlers/payments"
 	promobannerhandler "github.com/bengobox/ordering-backend/internal/http/handlers/promobanner"
@@ -52,12 +51,9 @@ func New(
 	loyaltyHandler *orderinghandler.LoyaltyHandler,
 	addressHandler *orderinghandler.AddressHandler,
 	groupOrderHandler *orderinghandler.GroupOrderHandler,
-	paymentHandler *paymentshandler.PaymentHandler,
 	paymentMethodHandler *paymentshandler.PaymentMethodHandler,
-	paymentWebhookHandler *paymentshandler.WebhookHandler,
 	fulfilmentTaskHandler *fulfilmenthandler.TaskHandler,
 	fulfilmentWebhookHandler *fulfilmenthandler.WebhookHandler,
-	notificationsHandler *notificationshandler.Handler,
 	slaHandler *slahandler.Handler,
 	analyticsHandler *analyticshandler.Handler,
 	complianceHandler *compliancehandler.Handler,
@@ -176,8 +172,9 @@ func New(
 							authNext.ServeHTTP(w, r)
 							return
 						}
-						// Stricter rate limiting for payment endpoints
-						if strings.HasPrefix(r.URL.Path, "/api/v1/") && strings.Contains(r.URL.Path, "/payments/") {
+						// Stricter rate limiting for paying an order again (each call can open a
+						// new payment at treasury).
+						if strings.HasPrefix(r.URL.Path, "/api/v1/") && strings.HasSuffix(r.URL.Path, "/payment/retry") {
 							paymentNext.ServeHTTP(w, r)
 							return
 						}
@@ -396,10 +393,7 @@ func New(
 							groupOrderHandler.Register(ord, authenticator)
 						}
 
-						// Register payment routes
-						if paymentHandler != nil {
-							paymentHandler.Register(ord, authenticator)
-						}
+						// The checkout's payment options. Payments themselves are treasury's.
 						if paymentMethodHandler != nil {
 							paymentMethodHandler.Register(ord, authenticator)
 							// Gateway setup lives in treasury-ui; ordering keeps no proxy for it.
@@ -409,11 +403,6 @@ func New(
 					// Register fulfilment routes (delivery tasks, tracking)
 					if fulfilmentTaskHandler != nil {
 						fulfilmentTaskHandler.Register(ord, authenticator)
-					}
-
-					// Register notifications routes
-					if notificationsHandler != nil {
-						notificationsHandler.Register(ord, authenticator)
 					}
 
 					// Register SLA routes
@@ -471,9 +460,6 @@ func New(
 					// the service-key export above is left.
 
 					// Webhook routes (no auth required - use signature verification)
-					if paymentWebhookHandler != nil {
-						paymentWebhookHandler.Register(ord)
-					}
 					if fulfilmentWebhookHandler != nil {
 						fulfilmentWebhookHandler.Register(ord)
 					}

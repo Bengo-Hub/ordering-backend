@@ -53,7 +53,7 @@ The Ordering Service is the **core business service** for the Urban Loft Cafe pl
 | Pattern | When to Use | Examples |
 |---------|-------------|----------|
 | **REST API (Sync)** | Immediate response needed | Stock availability check before checkout |
-| **Events (Async)** | State changes that affect others | Order placed → Inventory reserve stock |
+| **Events (Async)** | State changes that affect others | Order confirmed → the till opens its copy |
 | **Webhooks** | External service callbacks | Payment gateway confirmation |
 | **WebSocket** | Real-time bidirectional | Order tracking (future) |
 | **SSE** | Real-time server-push | Order status updates (future) |
@@ -109,8 +109,9 @@ nats.Subscribe("auth.user.*", func(msg *nats.Msg) {
 | Integration | Method | Endpoint/Event | Purpose |
 |------------|--------|----------------|---------|
 | Stock Check | REST | `/v1/{tenant}/inventory/items/{sku}` | Pre-checkout availability |
-| Reserve Stock | Event | `cafe.order.placed` | Reserve inventory |
-| Release Stock | Event | `cafe.order.cancelled` | Release reservation |
+| Reserve Stock | REST | `POST /v1/{tenant}/inventory/reservations` | Hold the goods at checkout |
+| Release Stock | REST | `POST /v1/{tenant}/inventory/reservations/{id}/release` | Give the hold back when the order is finished or cancelled |
+| Deduct Stock | REST | `POST /v1/{tenant}/inventory/consumption` | Only for an order without a copy at the till; otherwise the till's sale deducts |
 | Stock Updates | Event | `inventory.stock.updated` | Update availability cache |
 
 **Implementation**:
@@ -161,38 +162,16 @@ All cart, checkout, and order management endpoints.
 
 | Integration | Method | Endpoint/Event | Purpose |
 |------------|--------|----------------|---------|
-| Payment Intent | REST | `POST /api/v1/{tenant}/payments/intents` | Create payment |
-| Payment Confirm | Webhook | `treasury.payment.success` | Confirm order |
-| Payment Failed | Webhook | `treasury.payment.failed` | Handle failure |
-| Refund | REST | `POST /api/v1/{tenant}/payments/refund` | Process refund |
+| Payment Intent | REST | `POST /api/v1/s2s/{tenant}/payments/intents` | Open the payment of an order or of its balance |
+| Intent status | REST | `GET /api/v1/s2s/{tenant}/payments/intents/{id}` | Read status and amount before an order is marked paid; poll fallback |
+| Payment Confirm | Event | `treasury.payment.succeeded` | Confirm the order when the amount covers it |
+| Refund | REST | `POST /api/v1/s2s/{tenant}/payments/intents/{id}/refund` | Give money back |
+| Refund progress | Event | `treasury.refund.completed` | Update the refund on the order |
 
-**Implementation**:
-```go
-// Payment intent creation
-func (s *CheckoutService) CreatePaymentIntent(ctx context.Context, order *Order) (*PaymentIntent, error) {
-    resp, err := s.treasuryClient.Post(ctx, "/api/v1/"+tenantID+"/payments/intents", PaymentIntentRequest{
-        Amount:     order.GrandTotal,
-        Currency:   order.Currency,
-        OrderID:    order.ID,
-        IdempotencyKey: order.ID.String(), // Idempotent
-    })
-    return resp, err
-}
-
-// Webhook handler for payment confirmation
-func (h *WebhookHandler) HandlePaymentSuccess(w http.ResponseWriter, r *http.Request) {
-    // Verify HMAC signature
-    if !verifySignature(r) {
-        http.Error(w, "Invalid signature", http.StatusUnauthorized)
-        return
-    }
-
-    var event PaymentSuccessEvent
-    json.NewDecoder(r.Body).Decode(&event)
-
-    h.orderService.ConfirmPayment(ctx, event.OrderID, event.PaymentID)
-}
-```
+**Implementation**: `OrderService.openOrderIntent` opens the intent, `payments.TreasuryPaymentConsumer`
+hears the result and `payments.PaymentService` polls for one it missed. Both end in
+`OrderService.ConfirmPaidIntent`, the only place where a treasury payment marks an order paid. It reads
+the amount from treasury first: the payment event alone does not say whether the order is covered.
 
 #### 6. Logistics Service
 
@@ -677,7 +656,6 @@ AUTH_SERVICE_URL=http://auth-service.auth.svc.cluster.local:8080
 TREASURY_SERVICE_URL=http://treasury-service.finance.svc.cluster.local:8080
 LOGISTICS_SERVICE_URL=http://logistics-service.logistics.svc.cluster.local:8080
 INVENTORY_SERVICE_URL=http://inventory-service.inventory.svc.cluster.local:8080
-NOTIFICATIONS_SERVICE_URL=http://notifications-service.notifications.svc.cluster.local:8080
 
 # NATS (standard key used by all Go services)
 EVENTS_NATS_URL=nats://nats.messaging.svc.cluster.local:4222

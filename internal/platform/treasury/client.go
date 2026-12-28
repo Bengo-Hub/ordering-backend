@@ -135,26 +135,14 @@ func (r *PaymentIntentResponse) ResolvedID() uuid.UUID {
 	return r.ID
 }
 
-// MpesaSTKPushRequest represents an M-Pesa STK Push request.
-type MpesaSTKPushRequest struct {
-	TenantID       uuid.UUID `json:"tenant_id"`
-	OrderID        uuid.UUID `json:"order_id"`
-	Amount         float64   `json:"amount"`
-	PhoneNumber    string    `json:"phone_number"`
-	Description    string    `json:"description,omitempty"`
-	IdempotencyKey string    `json:"idempotency_key,omitempty"`
-	CallbackURL    string    `json:"callback_url,omitempty"`
-}
-
-// MpesaSTKPushResponse represents the response from an STK Push initiation.
-type MpesaSTKPushResponse struct {
-	PaymentIntentID   uuid.UUID `json:"payment_intent_id"`
-	CheckoutRequestID string    `json:"checkout_request_id"`
-	MerchantRequestID string    `json:"merchant_request_id"`
-	ResponseCode      string    `json:"response_code"`
-	ResponseMessage   string    `json:"response_message"`
-	CustomerMessage   string    `json:"customer_message"`
-	Status            string    `json:"status"`
+// RefundNews is what treasury.refund.completed says about one refund. Treasury sends it when a refund
+// is recorded and again when the money has gone out, so Status says which.
+type RefundNews struct {
+	TransactionID string
+	Status        string
+	Amount        float64
+	Currency      string
+	Reason        string // as given when the refund was made
 }
 
 // RefundRequest asks treasury to give back part or all of a paid intent.
@@ -302,46 +290,6 @@ func (c *Client) CreatePaymentIntent(ctx context.Context, req PaymentIntentReque
 	return &result, nil
 }
 
-// InitiateMpesaSTKPush initiates an M-Pesa STK Push payment.
-func (c *Client) InitiateMpesaSTKPush(ctx context.Context, req MpesaSTKPushRequest) (*MpesaSTKPushResponse, error) {
-	resp, err := c.serviceClient.Post(ctx, "/api/v1/mpesa/stk-push", req, c.headers(req.IdempotencyKey))
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
-	}
-
-	var result MpesaSTKPushResponse
-	if err := resp.DecodeJSON(&result); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return &result, nil
-}
-
-// GetPaymentIntent retrieves a payment intent by ID via the S2S route (X-API-Key auth).
-func (c *Client) GetPaymentIntent(ctx context.Context, tenantID, intentID uuid.UUID) (*PaymentIntentResponse, error) {
-	path := fmt.Sprintf("/api/v1/s2s/%s/payments/intents/%s", tenantID.String(), intentID.String())
-
-	resp, err := c.serviceClient.Get(ctx, path, c.headers(""))
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
-	}
-
-	var result PaymentIntentResponse
-	if err := resp.DecodeJSON(&result); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return &result, nil
-}
-
 // GetPaymentStatus retrieves the current status of a payment intent via the S2S route. Treasury has
 // no dedicated /status sub-route; it returns the full intent (whose Status field is what the poller
 // reads), served by GET /api/v1/s2s/{tenant}/payments/intents/{id} with X-API-Key auth. The old
@@ -362,6 +310,10 @@ func (c *Client) GetPaymentStatus(ctx context.Context, tenantID, paymentIntentID
 	var result PaymentStatusResponse
 	if err := resp.DecodeJSON(&result); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	if result.Status == "succeeded" && result.Amount <= 0 {
+		// Without the amount nobody can tell whether it covers the order.
+		return nil, fmt.Errorf("payment %s succeeded but treasury gave no amount", paymentIntentID)
 	}
 
 	return &result, nil

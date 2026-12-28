@@ -222,10 +222,16 @@ func paidIntentPatch(cur OrderSnapshot, intentID string) map[string]interface{} 
 	}
 }
 
-// PaymentIntentIDs lists every intent created for the order, current one first, without
-// duplicates, so the poller can find a success on an earlier attempt too.
+// PaymentIntentIDs lists every intent that can still pay the order, current one first, without
+// duplicates, so the poller can find a success on an earlier attempt too. An intent that was paid
+// short is left out: its success would keep the order open for ever.
 func PaymentIntentIDs(current *uuid.UUID, meta map[string]interface{}) []uuid.UUID {
 	seen := map[uuid.UUID]bool{}
+	for _, short := range stringSliceMeta(meta, metaPaymentShortIntents) {
+		if id, err := uuid.Parse(short); err == nil {
+			seen[id] = true
+		}
+	}
 	var out []uuid.UUID
 	add := func(id uuid.UUID) {
 		if id != uuid.Nil && !seen[id] {
@@ -318,9 +324,10 @@ func (s *OrderService) RecordPaymentAttemptFailure(ctx context.Context, tenantID
 	return err
 }
 
-// RecordPaidIntent notes which intent paid the order, before the paid transition runs, so a later
-// refund is drawn on the right intent. See paidIntentPatch for a second success.
-func (s *OrderService) RecordPaidIntent(ctx context.Context, tenantID, orderID, intentID uuid.UUID) {
+// recordPaidIntent notes which intent paid the order, before the paid transition runs, so a later
+// refund is drawn on the right intent. See paidIntentPatch for a second success. Callers go through
+// takePaidIntent, which checks the amount first.
+func (s *OrderService) recordPaidIntent(ctx context.Context, tenantID, orderID, intentID uuid.UUID) {
 	if intentID == uuid.Nil {
 		return
 	}
@@ -398,11 +405,14 @@ func (s *OrderService) RetryOrderPayment(ctx context.Context, tenantID, orderID 
 		}
 		switch status.Status {
 		case "succeeded":
-			s.RecordPaidIntent(ctx, tenantID, orderID, *order.PaymentIntentID)
-			if _, uErr := s.UpdatePaymentStatus(ctx, tenantID, orderID, PaymentStatusPaid, nil); uErr != nil {
-				return nil, uErr
+			paid, cErr := s.ConfirmPaidIntent(ctx, tenantID, orderID, *order.PaymentIntentID)
+			if cErr != nil {
+				return nil, cErr
 			}
-			return nil, ErrPaymentAlreadyCompleted
+			if paid {
+				return nil, ErrPaymentAlreadyCompleted
+			}
+			// It paid too little; the customer gets a new intent for the full amount below.
 		case "processing":
 			return nil, ErrPaymentInFlight
 		case "pending":

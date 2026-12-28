@@ -109,9 +109,9 @@ The workflow is in shared-docs `docs/architecture/online-order-fulfilment.md`, t
 - [x] No hand-over while a balance is open
 - [x] `ordering.order.items_changed` for pos-api and logistics-api
 - [x] Customer responses without staff names, payment ids and internal messages
-- [ ] Storefront: balance to pay, the last change and its refund on the order pages
+- [x] Storefront: balance to pay, the last change and its refund on the order pages (code written, release pending)
 - [ ] Customer messages: order changed, refund due, refund paid, balance link
-- [ ] Items without a recipe and without a stock hold leave stock at hand-over (`processStockConsumption` skips them)
+- [x] A finished order leaves stock once, items without a recipe included (`stock_settlement.go`, release pending)
 
 ---
 

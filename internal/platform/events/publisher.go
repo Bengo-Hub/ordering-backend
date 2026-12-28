@@ -629,6 +629,11 @@ func (p *Publisher) PublishOrderItemsChanged(ctx context.Context, tenantID, orde
 	return p.Publish(ctx, "ordering.order.items_changed", NewEvent("ordering.order.items_changed", orderID, tenantID, payload))
 }
 
+// PublishOrderRefundPaid publishes ordering.order.refund_paid: the money of one refund went out.
+func (p *Publisher) PublishOrderRefundPaid(ctx context.Context, tenantID, orderID uuid.UUID, payload map[string]interface{}) error {
+	return p.Publish(ctx, "ordering.order.refund_paid", NewEvent("ordering.order.refund_paid", orderID, tenantID, payload))
+}
+
 // --- Payment Events ---
 
 // PaymentInitiatedData represents data for payment.initiated event.

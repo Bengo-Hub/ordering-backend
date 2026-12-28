@@ -29,7 +29,6 @@ type Config struct {
 	Treasury      TreasuryConfig      `envconfig:""`
 	Logistics     LogisticsConfig     `envconfig:""`
 	Inventory     InventoryConfig     `envconfig:""`
-	Notifications NotificationsConfig `envconfig:""`
 	Subscriptions SubscriptionsConfig `envconfig:""`
 	Marketflow    MarketflowConfig    `envconfig:""`
 	POS           POSConfig           `envconfig:""`
@@ -118,12 +117,7 @@ type TreasuryConfig struct {
 	// Defaults to ServiceURL when not set. Set TREASURY_API_PUBLIC_URL in prod K8s.
 	PublicURL      string        `envconfig:"TREASURY_API_PUBLIC_URL"`
 	APIKey         string        `envconfig:"INTERNAL_SERVICE_KEY"`
-	WebhookSecret  string        `envconfig:"TREASURY_WEBHOOK_SECRET"`
 	RequestTimeout time.Duration `envconfig:"TREASURY_REQUEST_TIMEOUT" default:"30s"`
-
-	// M-Pesa configuration (via treasury service)
-	MpesaEnabled         bool   `envconfig:"MPESA_ENABLED" default:"true"`
-	MpesaCallbackBaseURL string `envconfig:"MPESA_CALLBACK_BASE_URL" default:"http://localhost:4000/api/v1/webhooks/mpesa"`
 }
 
 type LogisticsConfig struct {
@@ -142,13 +136,6 @@ type InventoryConfig struct {
 	ServiceURL     string        `envconfig:"INVENTORY_SERVICE_URL" default:"http://localhost:4001"`
 	APIKey         string        `envconfig:"INTERNAL_SERVICE_KEY"`
 	RequestTimeout time.Duration `envconfig:"INVENTORY_REQUEST_TIMEOUT" default:"10s"`
-}
-
-type NotificationsConfig struct {
-	// Notifications service URL
-	ServiceURL     string        `envconfig:"NOTIFICATIONS_SERVICE_URL" default:"http://localhost:4004"`
-	APIKey         string        `envconfig:"INTERNAL_SERVICE_KEY"`
-	RequestTimeout time.Duration `envconfig:"NOTIFICATIONS_REQUEST_TIMEOUT" default:"10s"`
 }
 
 type SubscriptionsConfig struct {
@@ -251,9 +238,6 @@ func Load() (*Config, error) {
 	}
 	if err := envconfig.Process(namespace, &cfg.Inventory); err != nil {
 		return nil, fmt.Errorf("config: failed to load inventory config: %w", err)
-	}
-	if err := envconfig.Process(namespace, &cfg.Notifications); err != nil {
-		return nil, fmt.Errorf("config: failed to load notifications config: %w", err)
 	}
 	if err := envconfig.Process(namespace, &cfg.Subscriptions); err != nil {
 		return nil, fmt.Errorf("config: failed to load subscriptions config: %w", err)

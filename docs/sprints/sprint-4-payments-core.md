@@ -107,9 +107,9 @@ Sprint 4 focuses on integrating with the treasury service for payment processing
 
 An order whose items change after payment is settled the same way: refund or store credit when it gets cheaper, a balance payment when it gets dearer (US-5.6 in sprint 5). Customers pay a balance through the payment retry endpoint.
 
-Still open:
-- `GET /refunds` and `GET /refunds/{id}` return nothing: `TreasuryRepository.ListRefunds` and `GetRefund` are stubs. The staff refunds page needs them.
-- `InitiateMpesaSTKPush` calls a treasury route that looks unserved. To be checked and removed if so.
+**Update 2026-12-28, the amount is checked and the old payment routes are gone:** every payment treasury reports goes through `OrderService.ConfirmPaidIntent`. It reads the intent's amount from treasury and marks the order paid only when that covers what the order asked for (the total, the booking deposit, or the open balance of a changed order). Before, any succeeded payment on an order marked it paid, and a customer could open one for KES 1. A payment that is too small shows as a failed attempt with the reason, is listed in `metadata.payment_short_intents` and gets a `payment_short` line in the order's history; staff refund it in treasury.
+
+Removed, because nothing called them and most could only fail: `/payments/intents`, `/payments/mpesa/stk-push`, `/payments`, `/admin/refunds`, `/webhooks/treasury`, `/webhooks/mpesa/*` and the saved card routes under `/payment-methods`. Ordering opens intents at checkout and on a retry, hears results on `treasury.payment.succeeded` and `treasury.refund.completed`, and polls every two minutes as a fallback. Refunds that still have to be paid by hand are listed in treasury under Transactions. The strict rate limit for payments now covers `/payment/retry`, which it had missed.
 
 ### US-4.5: Reconciliation
 **As a** finance team member
@@ -126,60 +126,15 @@ Still open:
 
 ## API Endpoints
 
-### Payment Intents
-
-**POST /api/v1/{tenant}/payments/intents**
-- Create payment intent
-- Request: `{ "order_id": "...", "amount": 1500, "currency": "KES", "payment_method": "mpesa" }`
-- Response: Payment intent with client secret
-
-**GET /api/v1/{tenant}/payments/intents/{id}**
-- Get payment intent status
-
-### Payments
-
-**GET /api/v1/{tenant}/payments**
-- List payments
-- Query params: `order_id`, `status`, `date_from`, `date_to`
-- Pagination support
-
-**GET /api/v1/{tenant}/payments/{id}**
-- Get payment details
-
-### Payment Methods
+Payments, refunds and saved cards belong to treasury. Ordering serves two payment routes (since 2026-12-28):
 
 **GET /api/v1/{tenant}/payment-methods**
-- List user's payment methods
+- The checkout's payment options: enabled gateways, the tenant's payment ladder and the customer's wallet
+- Query params: `fulfillment_type`, `outlet_id`
 
-**POST /api/v1/{tenant}/payment-methods**
-- Add payment method
-- Request: `{ "type": "card", "provider": "stripe", "token": "..." }`
-
-**PUT /api/v1/{tenant}/payment-methods/{id}**
-- Update payment method (e.g., set as default)
-
-**DELETE /api/v1/{tenant}/payment-methods/{id}**
-- Delete payment method
-
-### Refunds
-
-**POST /api/v1/{tenant}/refunds**
-- Initiate refund
-- Request: `{ "payment_id": "...", "amount": 500, "reason": "..." }`
-
-**GET /api/v1/{tenant}/refunds**
-- List refunds
-- Query params: `payment_id`, `status`
-
-**GET /api/v1/{tenant}/refunds/{id}**
-- Get refund details
-
-### Webhooks
-
-**POST /api/v1/webhooks/treasury**
-- Treasury payment webhook endpoint
-- Signature verification required
-- Processes payment status updates
+**POST /api/v1/{tenant}/orders/{orderId}/payment/retry** (guests: `/orders/guest/{orderId}/payment/retry`)
+- Pays an unpaid order again, or the balance of a changed order
+- Response: the treasury intent and its `initiateUrl`
 
 ### Reconciliation
 

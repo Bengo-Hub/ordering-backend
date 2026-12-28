@@ -49,11 +49,13 @@ The answer holds the change with its settlement, `grand_total` and `amount_due`.
 change already made and finishes a refund that was left open. `409` when the order already left the
 outlet, was changed by someone else, or its payment is not confirmed yet.
 
-`GET /api/v1/{tenant}/s2s/orders/{orderId}/balance` returns `payment_status`, `grand_total` and `amount_due`.
+`GET /api/v1/{tenant}/s2s/orders/{orderId}/balance` returns `status`, `payment_status`, `grand_total` and `amount_due`.
 It asks treasury about an open balance, so a payment whose event was missed is counted.
 
 Customers pay a balance with `POST /orders/{orderId}/payment/retry` (guests
 `POST /orders/guest/{orderId}/payment/retry`). An order that owes a balance carries `balanceDue`.
+A payment counts only when it covers the amount asked; one that is too small gets a `payment_short`
+entry in the order's history and the order stays unpaid.
 Customer responses keep `metadata.item_changes` without the staff member's name, payment ids and
 internal messages.
 

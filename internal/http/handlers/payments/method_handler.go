@@ -14,15 +14,14 @@ import (
 	"github.com/bengobox/ordering-backend/internal/http/handlers"
 	identityhandler "github.com/bengobox/ordering-backend/internal/http/handlers/identity"
 	"github.com/bengobox/ordering-backend/internal/modules/identity"
-	"github.com/bengobox/ordering-backend/internal/modules/payments"
 	"github.com/bengobox/ordering-backend/internal/platform/posdiscounts"
 	"github.com/bengobox/ordering-backend/internal/platform/treasury"
 )
 
-// PaymentMethodHandler exposes payment method HTTP endpoints.
+// PaymentMethodHandler serves the payment options of the checkout. Ordering keeps no payment data:
+// gateways, wallet and payment ladder are read from treasury.
 type PaymentMethodHandler struct {
 	log      *zap.Logger
-	service  *payments.PaymentMethodService
 	treasury *treasury.Client
 	pos      *posdiscounts.Client // outlet M-Pesa details for the manual M-Pesa option (optional)
 }
@@ -31,67 +30,22 @@ type PaymentMethodHandler struct {
 func (h *PaymentMethodHandler) SetPOSClient(c *posdiscounts.Client) { h.pos = c }
 
 // NewPaymentMethodHandler constructs a PaymentMethodHandler instance.
-// treasuryClient is used by the checkout payment-methods aggregate to fetch the
-// tenant's enabled gateways and the user's wallet balance; it may be nil in
-// contexts that do not need the aggregate (those fields are then omitted).
-func NewPaymentMethodHandler(log *zap.Logger, service *payments.PaymentMethodService, treasuryClient *treasury.Client) *PaymentMethodHandler {
+// treasuryClient is used to fetch the tenant's enabled gateways and the user's wallet balance; it
+// may be nil in contexts that do not need them (those fields are then omitted).
+func NewPaymentMethodHandler(log *zap.Logger, treasuryClient *treasury.Client) *PaymentMethodHandler {
 	return &PaymentMethodHandler{
 		log:      log.Named("payments.PaymentMethodHandler"),
-		service:  service,
 		treasury: treasuryClient,
 	}
 }
 
-// Register mounts payment method routes on the supplied router.
+// Register mounts the checkout payment options. They are open to guests (gateways only); a
+// signed-in customer also gets their wallet.
 func (h *PaymentMethodHandler) Register(r chi.Router, auth *identityhandler.Authenticator) {
-	r.Route("/payment-methods", func(methodRouter chi.Router) {
-		// The checkout list is open to guests (gateways only); a signed-in customer also gets
-		// their wallet and saved cards.
-		methodRouter.With(auth.OptionalAuth).Get("/", h.ListPaymentMethods)
-
-		methodRouter.Group(func(authed chi.Router) {
-			authed.Use(auth.RequireAuth)
-			authed.Post("/", h.CreatePaymentMethod)
-			authed.Get("/default", h.GetDefaultPaymentMethod)
-			authed.Get("/{methodId}", h.GetPaymentMethod)
-			authed.Put("/{methodId}", h.UpdatePaymentMethod)
-			authed.Put("/{methodId}/default", h.SetDefaultPaymentMethod)
-			authed.Delete("/{methodId}", h.DeletePaymentMethod)
-		})
-	})
+	r.With(auth.OptionalAuth).Get("/payment-methods", h.ListPaymentMethods)
 }
 
-// --- Request/Response Types ---
-
-// CreatePaymentMethodRequest represents a request to create a payment method.
-type CreatePaymentMethodRequest struct {
-	Provider      string `json:"provider"`
-	Type          string `json:"type"`
-	Mask          string `json:"mask,omitempty"`
-	Label         string `json:"label,omitempty"`
-	ExpMonth      *int   `json:"expMonth,omitempty"`
-	ExpYear       *int   `json:"expYear,omitempty"`
-	ProviderToken string `json:"providerToken,omitempty"`
-	SetAsDefault  bool   `json:"setAsDefault"`
-}
-
-// UpdatePaymentMethodRequest represents a request to update a payment method.
-type UpdatePaymentMethodRequest struct {
-	Label string `json:"label,omitempty"`
-}
-
-// PaymentMethodResponse represents a payment method response.
-type PaymentMethodResponse struct {
-	ID        string `json:"id"`
-	Provider  string `json:"provider"`
-	Type      string `json:"type"`
-	Mask      string `json:"mask,omitempty"`
-	Label     string `json:"label,omitempty"`
-	ExpMonth  *int   `json:"expMonth,omitempty"`
-	ExpYear   *int   `json:"expYear,omitempty"`
-	IsDefault bool   `json:"isDefault"`
-	CreatedAt string `json:"createdAt"`
-}
+// --- Response Types ---
 
 // PaymentGatewayResponse describes one payment gateway the tenant has enabled. Field names
 // mirror the frontend PaymentGateway type (ordering-frontend/src/lib/api/payment-methods.ts).
@@ -121,11 +75,10 @@ type WalletSummaryResponse struct {
 }
 
 // PaymentMethodsAggregateResponse is the checkout payment-methods payload consumed by
-// ordering-frontend's getPaymentMethods(): { gateways, wallet, saved_methods }.
+// ordering-frontend's getPaymentMethods().
 type PaymentMethodsAggregateResponse struct {
-	Gateways     []PaymentGatewayResponse `json:"gateways"`
-	Wallet       *WalletSummaryResponse   `json:"wallet"`
-	SavedMethods []PaymentMethodResponse  `json:"saved_methods"`
+	Gateways []PaymentGatewayResponse `json:"gateways"`
+	Wallet   *WalletSummaryResponse   `json:"wallet"`
 	// PaymentOptions is treasury's payment ladder for the checkout (context ordering); nil when
 	// treasury has never answered for this tenant, and the checkout keeps its default order.
 	PaymentOptions *treasury.PaymentOptions `json:"payment_options"`
@@ -188,84 +141,14 @@ func checkoutCaller(r *http.Request) (*identity.User, uuid.UUID, error) {
 	return user, tenantID, err
 }
 
-func (h *PaymentMethodHandler) handleError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, payments.ErrPaymentMethodNotFound):
-		handlers.RespondError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, payments.ErrDuplicatePaymentMethod):
-		handlers.RespondError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, payments.ErrUnauthorized):
-		handlers.RespondError(w, http.StatusForbidden, err.Error())
-	default:
-		h.log.Error("unexpected error", zap.Error(err))
-		handlers.RespondError(w, http.StatusInternalServerError, "internal server error")
-	}
-}
-
-func mapPaymentMethodToResponse(m *payments.PaymentMethod) PaymentMethodResponse {
-	return PaymentMethodResponse{
-		ID:        m.ID.String(),
-		Provider:  string(m.Provider),
-		Type:      string(m.Type),
-		Mask:      m.Mask,
-		Label:     m.Label,
-		ExpMonth:  m.ExpMonth,
-		ExpYear:   m.ExpYear,
-		IsDefault: m.IsDefault,
-		CreatedAt: m.CreatedAt.Format("2006-01-02T15:04:05Z"),
-	}
-}
-
 // --- Endpoint Handlers ---
 
-// CreatePaymentMethod creates a new payment method.
-// @Summary Create payment method
-// @Tags Payment Methods
-// @Accept json
-// @Produce json
-// @Param request body CreatePaymentMethodRequest true "Payment method request"
-// @Success 201 {object} PaymentMethodResponse
-// @Router /payment-methods [post]
-func (h *PaymentMethodHandler) CreatePaymentMethod(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user, tenantID, err := getUserFromContext(r)
-	if err != nil {
-		handlers.RespondError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	var req CreatePaymentMethodRequest
-	if err := handlers.DecodeJSON(r, &req); err != nil {
-		handlers.RespondError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	method, err := h.service.CreatePaymentMethod(ctx, payments.CreatePaymentMethodRequest{
-		TenantID:      tenantID,
-		UserID:        user.ID,
-		Provider:      payments.PaymentProvider(req.Provider),
-		Type:          payments.PaymentMethodType(req.Type),
-		Mask:          req.Mask,
-		Label:         req.Label,
-		ExpMonth:      req.ExpMonth,
-		ExpYear:       req.ExpYear,
-		ProviderToken: req.ProviderToken,
-		SetAsDefault:  req.SetAsDefault,
-	})
-	if err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	handlers.RespondJSON(w, http.StatusCreated, mapPaymentMethodToResponse(method))
-}
-
 // ListPaymentMethods returns the checkout payment-methods aggregate: the tenant's enabled
-// payment gateways, the signed-in user's wallet summary (null for guests or on lookup
-// failure), and the user's saved cards. The shape matches ordering-frontend's
-// getPaymentMethods() so the checkout can render "Pay with Wallet" plus the enabled gateways.
+// payment gateways and the signed-in user's wallet summary (null for guests or on lookup
+// failure). The shape matches ordering-frontend's getPaymentMethods() so the checkout can render
+// "Pay with Wallet" plus the enabled gateways.
 // @Summary List checkout payment methods
-// @Description Aggregate of enabled gateways, wallet summary, and saved cards for checkout.
+// @Description Aggregate of enabled gateways, payment ladder and wallet summary for checkout.
 // @Tags Payment Methods
 // @Produce json
 // @Success 200 {object} PaymentMethodsAggregateResponse
@@ -278,14 +161,10 @@ func (h *PaymentMethodHandler) ListPaymentMethods(w http.ResponseWriter, r *http
 		return
 	}
 
-	resp := PaymentMethodsAggregateResponse{
-		Gateways:     []PaymentGatewayResponse{},
-		Wallet:       nil,
-		SavedMethods: []PaymentMethodResponse{},
-	}
+	resp := PaymentMethodsAggregateResponse{Gateways: []PaymentGatewayResponse{}}
 
-	// Enabled gateways for the tenant (best-effort: a treasury hiccup must not break checkout
-	// rendering of saved cards). treasury may be nil in contexts without the aggregate wired.
+	// Enabled gateways for the tenant (best-effort: a treasury hiccup must not break the checkout).
+	// treasury may be nil in contexts without the aggregate wired.
 	if h.treasury != nil {
 		gateways, gwErr := h.treasury.ListEnabledGateways(ctx, tenantID)
 		if gwErr != nil {
@@ -342,20 +221,6 @@ func (h *PaymentMethodHandler) ListPaymentMethods(w http.ResponseWriter, r *http
 		}
 	}
 
-	// Saved cards: existing per-user logic (unchanged).
-	if user != nil {
-		methods, methodsErr := h.service.ListPaymentMethods(ctx, tenantID, user.ID)
-		if methodsErr != nil {
-			h.handleError(w, methodsErr)
-			return
-		}
-		saved := make([]PaymentMethodResponse, len(methods))
-		for i, m := range methods {
-			saved[i] = mapPaymentMethodToResponse(&m)
-		}
-		resp.SavedMethods = saved
-	}
-
 	handlers.RespondJSON(w, http.StatusOK, resp)
 }
 
@@ -375,174 +240,6 @@ func mapEnabledGateways(keys []treasury.EnabledGateway) []PaymentGatewayResponse
 		out = append(out, gw)
 	}
 	return out
-}
-
-// GetDefaultPaymentMethod retrieves the user's default payment method.
-// @Summary Get default payment method
-// @Tags Payment Methods
-// @Produce json
-// @Success 200 {object} PaymentMethodResponse
-// @Router /payment-methods/default [get]
-func (h *PaymentMethodHandler) GetDefaultPaymentMethod(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user, tenantID, err := getUserFromContext(r)
-	if err != nil {
-		handlers.RespondError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	method, err := h.service.GetDefaultPaymentMethod(ctx, tenantID, user.ID)
-	if err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	handlers.RespondJSON(w, http.StatusOK, mapPaymentMethodToResponse(method))
-}
-
-// GetPaymentMethod retrieves a payment method by ID.
-// @Summary Get payment method
-// @Tags Payment Methods
-// @Produce json
-// @Param methodId path string true "Payment Method ID"
-// @Success 200 {object} PaymentMethodResponse
-// @Router /payment-methods/{methodId} [get]
-func (h *PaymentMethodHandler) GetPaymentMethod(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user, tenantID, err := getUserFromContext(r)
-	if err != nil {
-		handlers.RespondError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	methodID, err := uuid.Parse(chi.URLParam(r, "methodId"))
-	if err != nil {
-		handlers.RespondError(w, http.StatusBadRequest, "invalid methodId")
-		return
-	}
-
-	method, err := h.service.GetPaymentMethod(ctx, tenantID, methodID)
-	if err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	// Verify ownership
-	if method.UserID != user.ID {
-		handlers.RespondError(w, http.StatusForbidden, "access denied")
-		return
-	}
-
-	handlers.RespondJSON(w, http.StatusOK, mapPaymentMethodToResponse(method))
-}
-
-// UpdatePaymentMethod updates a payment method.
-// @Summary Update payment method
-// @Tags Payment Methods
-// @Accept json
-// @Produce json
-// @Param methodId path string true "Payment Method ID"
-// @Param request body UpdatePaymentMethodRequest true "Update request"
-// @Success 200 {object} PaymentMethodResponse
-// @Router /payment-methods/{methodId} [put]
-func (h *PaymentMethodHandler) UpdatePaymentMethod(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user, tenantID, err := getUserFromContext(r)
-	if err != nil {
-		handlers.RespondError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	methodID, err := uuid.Parse(chi.URLParam(r, "methodId"))
-	if err != nil {
-		handlers.RespondError(w, http.StatusBadRequest, "invalid methodId")
-		return
-	}
-
-	// Verify ownership
-	existing, err := h.service.GetPaymentMethod(ctx, tenantID, methodID)
-	if err != nil {
-		h.handleError(w, err)
-		return
-	}
-	if existing.UserID != user.ID {
-		handlers.RespondError(w, http.StatusForbidden, "access denied")
-		return
-	}
-
-	var req UpdatePaymentMethodRequest
-	if err := handlers.DecodeJSON(r, &req); err != nil {
-		handlers.RespondError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	method, err := h.service.UpdatePaymentMethod(ctx, payments.UpdatePaymentMethodRequest{
-		TenantID: tenantID,
-		ID:       methodID,
-		Label:    req.Label,
-	})
-	if err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	handlers.RespondJSON(w, http.StatusOK, mapPaymentMethodToResponse(method))
-}
-
-// SetDefaultPaymentMethod sets a payment method as the default.
-// @Summary Set default payment method
-// @Tags Payment Methods
-// @Param methodId path string true "Payment Method ID"
-// @Success 204
-// @Router /payment-methods/{methodId}/default [put]
-func (h *PaymentMethodHandler) SetDefaultPaymentMethod(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user, tenantID, err := getUserFromContext(r)
-	if err != nil {
-		handlers.RespondError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	methodID, err := uuid.Parse(chi.URLParam(r, "methodId"))
-	if err != nil {
-		handlers.RespondError(w, http.StatusBadRequest, "invalid methodId")
-		return
-	}
-
-	if err := h.service.SetDefaultPaymentMethod(ctx, tenantID, user.ID, methodID); err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// DeletePaymentMethod deletes a payment method.
-// @Summary Delete payment method
-// @Tags Payment Methods
-// @Param methodId path string true "Payment Method ID"
-// @Success 204
-// @Router /payment-methods/{methodId} [delete]
-func (h *PaymentMethodHandler) DeletePaymentMethod(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user, tenantID, err := getUserFromContext(r)
-	if err != nil {
-		handlers.RespondError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	methodID, err := uuid.Parse(chi.URLParam(r, "methodId"))
-	if err != nil {
-		handlers.RespondError(w, http.StatusBadRequest, "invalid methodId")
-		return
-	}
-
-	if err := h.service.DeletePaymentMethod(ctx, tenantID, user.ID, methodID); err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // applyCheckoutPolicy words the cash option for how the order is fulfilled: paid at the counter

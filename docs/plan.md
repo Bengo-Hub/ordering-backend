@@ -276,7 +276,6 @@
 
 **Entities Owned**:
 - `notification_templates` - Messaging templates (cafe-specific)
-- `notification_events` - Pending notifications for async dispatch
 - `notification_subscriptions` - Opt-in/opt-out preferences
 
 **Integration Points**:
@@ -470,7 +469,6 @@ See `docs/sprints/` folder for detailed sprint plans:
 - ✅ Webhook processing (treasury webhooks, signature verification)
 - ✅ Refund processing (initiate, track, partial refunds)
 - ✅ Fulfilment module (logistics integration, task service, webhook handlers)
-- ✅ Notifications module (templates, preferences, local event storage)
 - ✅ SLA module (metrics, violation detection, statistics endpoints)
 
 **Completed Sprint 5 (Order Fulfilment & Logistics):**
@@ -484,10 +482,8 @@ See `docs/sprints/` folder for detailed sprint plans:
 - ✅ Tracking endpoint (`GET /{tenant}/orders/{id}/delivery/tracking`)
 
 **Completed Sprint 6 (Notifications & Ops):**
-- ✅ Notifications module (Ent schemas, service, repository, handlers)
+- Notifications: messages, templates and preferences belong to notifications-api, which reads ordering's events. The local module, its routes and the REST client were removed on 28 December 2026
 - ✅ SLA module (Ent schema, service, repository, handlers)
-- ✅ Notification preferences management (GET/PUT endpoints)
-- ✅ Notifications REST client (`internal/platform/notifications/client.go`)
 - ✅ Inventory REST client (`internal/platform/inventory/client.go`)
 - ✅ NATS event publisher (`internal/platform/events/publisher.go`)
 - ✅ NATS event subscriber (`internal/platform/events/subscriber.go`)
@@ -521,7 +517,7 @@ See `docs/sprints/` folder for detailed sprint plans:
 | Auth Service | `shared-auth-client` | ✅ Implemented |
 | Treasury Service | `internal/platform/treasury/client.go` | ✅ Implemented |
 | Logistics Service | `internal/platform/logistics/client.go` | ✅ Implemented |
-| Notifications Service | `internal/platform/notifications/client.go` | ✅ Implemented |
+| Notifications Service | Events only, no client | ✅ Implemented |
 | Inventory Service | `internal/platform/inventory/client.go` | ✅ Implemented |
 | NATS Events | `internal/platform/events/publisher.go` | ✅ Implemented |
 

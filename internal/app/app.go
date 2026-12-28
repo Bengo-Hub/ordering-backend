@@ -35,7 +35,6 @@ import (
 
 	identityhandler "github.com/bengobox/ordering-backend/internal/http/handlers/identity"
 	marketplacehandler "github.com/bengobox/ordering-backend/internal/http/handlers/marketplace"
-	notificationshandler "github.com/bengobox/ordering-backend/internal/http/handlers/notifications"
 	orderinghandler "github.com/bengobox/ordering-backend/internal/http/handlers/ordering"
 	paymentshandler "github.com/bengobox/ordering-backend/internal/http/handlers/payments"
 	promobannerhandler "github.com/bengobox/ordering-backend/internal/http/handlers/promobanner"
@@ -47,7 +46,6 @@ import (
 	"github.com/bengobox/ordering-backend/internal/modules/compliance"
 	"github.com/bengobox/ordering-backend/internal/modules/fulfilment"
 	"github.com/bengobox/ordering-backend/internal/modules/identity"
-	"github.com/bengobox/ordering-backend/internal/modules/notifications"
 	"github.com/bengobox/ordering-backend/internal/modules/ordering"
 	"github.com/bengobox/ordering-backend/internal/modules/payments"
 	"github.com/bengobox/ordering-backend/internal/modules/rbac"
@@ -62,7 +60,6 @@ import (
 	"github.com/bengobox/ordering-backend/internal/platform/logistics"
 	"github.com/bengobox/ordering-backend/internal/platform/marketflow"
 	"github.com/bengobox/ordering-backend/internal/platform/marketplace"
-	extnotifications "github.com/bengobox/ordering-backend/internal/platform/notifications"
 	"github.com/bengobox/ordering-backend/internal/platform/posdiscounts"
 	"github.com/bengobox/ordering-backend/internal/platform/posloyalty"
 	"github.com/bengobox/ordering-backend/internal/platform/posreports"
@@ -357,20 +354,14 @@ func New(ctx context.Context) (*App, error) {
 	if crmClient.Enabled() {
 		log.Info("app: marketflow CRM client enabled", zap.String("url", cfg.Marketflow.ServiceURL))
 	}
-	paymentsRepo := payments.NewTreasuryRepository(treasuryClient)
-	paymentSvc := payments.NewPaymentService(paymentsRepo, treasuryClient, log)
-	paymentMethodSvc := payments.NewPaymentMethodService(paymentsRepo, log)
-	paymentWebhookSvc := payments.NewWebhookService(paymentsRepo, cfg.Treasury.WebhookSecret, log)
-
-	// Wire payment poller so stale pending-payment orders are auto-resolved
-	paymentSvc.SetOrderingRepo(orderingRepo)
+	// Payment poller: stale pending-payment orders are auto-resolved.
+	paymentSvc := payments.NewPaymentService(orderingRepo, treasuryClient, log)
 	// Shared confirmation handler: used by BOTH the event-driven treasury.payment.succeeded consumer
 	// (instant) and the poller fallback. Idempotent (UpdatePaymentStatus no-ops if already paid).
-	// A success on any of the order's intents (a retry or an earlier attempt) confirms it once; the
-	// paying intent is recorded first so a later refund is drawn on it.
+	// A success on any of the order's intents (a retry or an earlier attempt) confirms it once, when
+	// it covers the amount the order asked for.
 	onPaymentSuccess := func(ctx context.Context, tenantID, orderID, intentID uuid.UUID) error {
-		orderSvc.RecordPaidIntent(ctx, tenantID, orderID, intentID)
-		_, err := orderSvc.UpdatePaymentStatus(ctx, tenantID, orderID, ordering.PaymentStatusPaid, nil)
+		_, err := orderSvc.ConfirmPaidIntent(ctx, tenantID, orderID, intentID)
 		return err
 	}
 	paymentSvc.SetPaymentSuccessCallback(onPaymentSuccess)
@@ -384,11 +375,9 @@ func New(ctx context.Context) (*App, error) {
 	go paymentSvc.StartPaymentPolling(ctx)
 	log.Info("app: payment polling started (2-minute interval, retry window per order)")
 
-	// Create payment handlers
-	paymentHandler := paymentshandler.NewPaymentHandler(log, paymentSvc)
-	paymentMethodHandler := paymentshandler.NewPaymentMethodHandler(log, paymentMethodSvc, treasuryClient)
+	// The checkout's payment options
+	paymentMethodHandler := paymentshandler.NewPaymentMethodHandler(log, treasuryClient)
 	paymentMethodHandler.SetPOSClient(posDiscountsClient)
-	paymentWebhookHandler := paymentshandler.NewWebhookHandler(log, paymentWebhookSvc)
 
 	// Initialize fulfilment module
 	logisticsClient := logistics.NewClient(cfg.Logistics, log)
@@ -415,10 +404,6 @@ func New(ctx context.Context) (*App, error) {
 	// Create fulfilment handlers
 	fulfilmentTaskHandler := fulfilmenthandler.NewTaskHandler(log, taskSvc, orderSvc)
 	fulfilmentWebhookHandler := fulfilmenthandler.NewWebhookHandler(log, fulfilmentWebhookSvc)
-
-	// Initialize external notifications client (for sending to notifications-service)
-	notificationsClient := extnotifications.NewClient(cfg.Notifications, log)
-	_ = notificationsClient // Available for use in services that need to send notifications
 
 	// Initialize event publisher for NATS JetStream events
 	var eventPublisher *events.Publisher
@@ -559,11 +544,6 @@ func New(ctx context.Context) (*App, error) {
 		}
 	}
 
-	// Initialize notifications module (notifications-api is source of truth; no local storage)
-	notificationsRepo := notifications.NewStubRepository()
-	notificationsSvc := notifications.NewService(notificationsRepo, log)
-	notificationsHandler := notificationshandler.NewHandler(log, notificationsSvc)
-
 	// Initialize SLA module
 	slaRepo := sla.NewEntRepository(ormClient)
 	slaSvc := sla.NewService(slaRepo, log)
@@ -603,7 +583,7 @@ func New(ctx context.Context) (*App, error) {
 	// Tenant backups are made from the SSO client area (auth-api collects this service's
 	// /api/v1/s2s/tenant-export); the platform pg_dumpall covers disaster recovery.
 
-	router := httprouter.New(log, healthHandler, mediaStore.MediaHandler(), configHandler, identityHandler, catalogHandler, cartHandler, orderHandler, promoHandler, loyaltyHandler, addressHandler, groupOrderHandler, paymentHandler, paymentMethodHandler, paymentWebhookHandler, fulfilmentTaskHandler, fulfilmentWebhookHandler, notificationsHandler, slaHandler, analyticsHandler, complianceHandler, authenticator, authMiddleware, rateLimiter, auditLogger, cfg.Security, cfg.HTTP.AllowedOrigins, mediaHandler, rbacHandler, tenantSyncer, serviceConfigHandler, useCaseHandler, bannerHandler, marketplaceHandler,
+	router := httprouter.New(log, healthHandler, mediaStore.MediaHandler(), configHandler, identityHandler, catalogHandler, cartHandler, orderHandler, promoHandler, loyaltyHandler, addressHandler, groupOrderHandler, paymentMethodHandler, fulfilmentTaskHandler, fulfilmentWebhookHandler, slaHandler, analyticsHandler, complianceHandler, authenticator, authMiddleware, rateLimiter, auditLogger, cfg.Security, cfg.HTTP.AllowedOrigins, mediaHandler, rbacHandler, tenantSyncer, serviceConfigHandler, useCaseHandler, bannerHandler, marketplaceHandler,
 		tenantExportHandler(sqlDB, cfg.Auth.AuthServiceAPIKey),
 		// marketflow's erasure check: does ordering still link this CRM contact? Shared service key;
 		// an empty key refuses every call.

@@ -120,22 +120,23 @@ func TestForCustomerHidesStaffAndPaymentDetails(t *testing.T) {
 // The customer pays the balance on the open intent, and on a fresh one after a failed prompt.
 func TestBalancePayment(t *testing.T) {
 	for _, tc := range []struct {
-		status string
-		fresh  bool
-		want   error
+		status, amount string
+		fresh          bool
+		want           error
 	}{
-		{status: "pending"},
-		{status: "failed", fresh: true},
-		{status: "processing", want: ErrPaymentInFlight},
-		{status: "succeeded", want: ErrPaymentAlreadyCompleted},
+		{status: "pending", amount: "450"},
+		{status: "failed", amount: "450", fresh: true},
+		{status: "processing", amount: "450", want: ErrPaymentInFlight},
+		{status: "succeeded", amount: "450", want: ErrPaymentAlreadyCompleted},
+		{status: "succeeded", amount: "1", fresh: true}, // paid, but not the balance
 	} {
-		t.Run(tc.status, func(t *testing.T) {
+		t.Run(tc.status+" "+tc.amount, func(t *testing.T) {
 			open, next := uuid.New(), uuid.New()
 			var created []treasury.PaymentIntentRequest
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodGet {
-					_ = json.NewEncoder(w).Encode(map[string]string{"intent_id": open.String(), "status": tc.status})
+					_ = json.NewEncoder(w).Encode(map[string]string{"intent_id": open.String(), "status": tc.status, "amount": tc.amount})
 					return
 				}
 				var req treasury.PaymentIntentRequest
@@ -155,7 +156,7 @@ func TestBalancePayment(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
-			if tc.status == "succeeded" && AmountToCollect(&stored) != 0 {
+			if tc.want == ErrPaymentAlreadyCompleted && AmountToCollect(&stored) != 0 {
 				t.Error("a payment whose event was missed was not recorded")
 			}
 			if tc.want != nil {
