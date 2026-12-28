@@ -110,7 +110,7 @@ The workflow is in shared-docs `docs/architecture/online-order-fulfilment.md`, t
 - [x] `ordering.order.items_changed` for pos-api and logistics-api
 - [x] Customer responses without staff names, payment ids and internal messages
 - [x] Storefront: balance to pay, the last change and its refund on the order pages (code written, release pending)
-- [ ] Customer messages: order changed, refund due, refund paid, balance link
+- [x] Customer messages: order changed (with refund, store credit or balance link) and refund sent. Email and SMS are live; Meta approved the WhatsApp template `ordering_order_changed_v1_btn` on 28 December 2026. A tenant with its own WhatsApp account still needs the template on that account
 - [x] A finished order leaves stock once, items without a recipe included (`stock_settlement.go`, release pending)
 
 ---
