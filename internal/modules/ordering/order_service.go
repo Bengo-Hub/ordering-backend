@@ -288,7 +288,7 @@ func (s *OrderService) Checkout(ctx context.Context, req CheckoutRequest) (*Orde
 	// Reserve stock via inventory service (fail fast if stock unavailable)
 	var reservationID *uuid.UUID
 	if s.inventoryClient != nil {
-		reservationID, err = s.reserveStockForItems(ctx, req.TenantID, uuid.Nil, cart.Items, req.IdempotencyKey)
+		reservationID, err = s.reserveStockForItems(ctx, req.TenantID, cart.OutletID, uuid.Nil, cart.Items, req.IdempotencyKey)
 		if err != nil {
 			return nil, err
 		}
@@ -489,7 +489,7 @@ func (s *OrderService) CreateOrderFromItems(ctx context.Context, req CreateOrder
 	var reservationID *uuid.UUID
 	if s.inventoryClient != nil {
 		var reserveErr error
-		reservationID, reserveErr = s.reserveStockForOrderItems(ctx, req.TenantID, uuid.Nil, req.Items, "")
+		reservationID, reserveErr = s.reserveStockForOrderItems(ctx, req.TenantID, req.OutletID, uuid.Nil, req.Items, "")
 		if reserveErr != nil {
 			return nil, reserveErr
 		}
@@ -976,7 +976,7 @@ func (s *OrderService) GuestCheckout(ctx context.Context, req GuestCheckoutReque
 	// Reserve stock via inventory service
 	var reservationID *uuid.UUID
 	if s.inventoryClient != nil {
-		reservationID, err = s.reserveStockForOrderItems(ctx, req.TenantID, uuid.Nil, orderItems, "")
+		reservationID, err = s.reserveStockForOrderItems(ctx, req.TenantID, req.OutletID, uuid.Nil, orderItems, "")
 		if err != nil {
 			return nil, err
 		}
@@ -1079,94 +1079,6 @@ func (s *OrderService) GuestCheckout(ctx context.Context, req GuestCheckoutReque
 		zap.Float64("grandTotal", order.GrandTotal))
 
 	return order, nil
-}
-
-// processStockConsumption handles background ingredient deduction from inventory based on recipes.
-func (s *OrderService) processStockConsumption(ctx context.Context, order *Order) {
-	if s.inventoryClient == nil {
-		s.logger.Warn("inventory client not initialized, skipping stock consumption", zap.String("orderID", order.ID.String()))
-		return
-	}
-
-	// Fetch tenant details for slug
-	tenant, err := s.repo.GetTenantByID(ctx, order.TenantID)
-	if err != nil {
-		s.logger.Error("failed to get tenant for stock consumption", zap.Error(err), zap.String("tenantID", order.TenantID.String()))
-		return
-	}
-
-	// Inject the tenant into ctx so the inventory S2S client propagates X-Tenant-ID/Slug.
-	// This path runs from NATS consumers (e.g. logistics delivery events) on a bare
-	// context.Background() with no tenant, which made inventory resolve the wrong tenant
-	// ("no default warehouse for tenant") and silently skip stock deduction.
-	ctx = httpware.WithTenantSlug(httpware.WithTenantID(ctx, order.TenantID.String()), tenant.Slug)
-
-	// Fetch order items if not loaded
-	if len(order.Items) == 0 {
-		items, err := s.repo.ListOrderItems(ctx, order.ID)
-		if err != nil {
-			s.logger.Error("failed to list order items for stock consumption", zap.Error(err), zap.String("orderID", order.ID.String()))
-			return
-		}
-		order.Items = items
-	}
-
-	consumptionMap := make(map[string]float64) // SKU -> Quantity
-
-	for _, item := range order.Items {
-		// Item already carries its inventory SKU — no need to look up CatalogItem
-		sku := item.InventorySKU
-		if sku == "" {
-			s.logger.Warn("order item missing inventory SKU", zap.String("itemID", item.ID.String()))
-			continue
-		}
-
-		// Lookup recipe by SKU
-		recipe, err := s.inventoryClient.GetRecipeBySKU(ctx, tenant.Slug, sku)
-		if err != nil {
-			// It's possible some items don't have recipes associated
-			s.logger.Debug("no recipe found for catalog item", zap.String("sku", sku))
-			continue
-		}
-
-		// Calculate ingredient needs: (ingredient.qty / recipe.output_qty) * order_item.qty
-		for _, ing := range recipe.Ingredients {
-			neededQty := (ing.Quantity / recipe.OutputQty) * float64(item.Quantity)
-			consumptionMap[ing.SKU] += neededQty
-		}
-	}
-
-	if len(consumptionMap) == 0 {
-		return
-	}
-
-	// Convert map to consumption request items
-	consumptionItems := make([]inventory.ConsumptionItem, 0, len(consumptionMap))
-	for sku, qty := range consumptionMap {
-		consumptionItems = append(consumptionItems, inventory.ConsumptionItem{
-			SKU:      sku,
-			Quantity: qty,
-		})
-	}
-
-	req := inventory.ConsumptionRequest{
-		TenantID: order.TenantID,
-		OrderID:  order.ID,
-		Items:    consumptionItems,
-		Reason:   "sale",
-		// One deduction per order even if a retry or a duplicate finalize reaches inventory.
-		IdempotencyKey: "ordering-consume-" + order.ID.String(),
-	}
-
-	resp, err := s.inventoryClient.RecordConsumption(ctx, tenant.Slug, req)
-	if err != nil {
-		s.logger.Error("failed to record stock consumption in inventory service", zap.Error(err), zap.String("orderID", order.ID.String()))
-		return
-	}
-
-	s.logger.Info("stock consumption recorded successfully",
-		zap.String("orderID", order.ID.String()),
-		zap.String("consumptionID", resp.ID.String()))
 }
 
 // GetOrder retrieves an order by ID.
@@ -1301,25 +1213,8 @@ func (s *OrderService) finalizeOrder(ctx context.Context, tenantID uuid.UUID, or
 			s.logger.Error("failed to award loyalty points", zap.Error(err))
 		}
 	}
-	// Consume (finalize) the inventory reservation so reserved stock is deducted.
-	// Use WithoutCancel so the async call keeps the request's tenant/auth context
-	// (so inventory's S2S tenant resolution matches the reservation's tenant) while
-	// surviving the HTTP request's completion. With a bare context.Background() the
-	// tenant was lost → inventory consume resolved the wrong tenant → "reservation
-	// not found" → stock was never deducted and reservations leaked.
-	finalizeCtx := context.WithoutCancel(ctx)
-	// Deduct stock via EXACTLY ONE path. consumeOrderReservation and
-	// processStockConsumption each deduct on_hand independently (RecordConsumption does
-	// not finalize the reservation), so running both double-deducts. When the order has
-	// a reservation (the normal recipe path), consuming it deducts the reserved BOM;
-	// otherwise (reservation soft-failed / non-recipe goods) fall back to direct BOM
-	// consumption. The previous "run both" only deducted once because the BOM path was
-	// a silent no-op from a blank-SKU bug.
-	if order.ReservationID != nil {
-		go s.consumeOrderReservation(finalizeCtx, order)
-	} else {
-		go s.processStockConsumption(finalizeCtx, order)
-	}
+	// In the background, and not cut short when the request that finished the order ends.
+	go s.settleStock(context.WithoutCancel(ctx), order)
 }
 
 // transitionEffects are the one-time effects a status change owes other services. They are
@@ -1330,7 +1225,7 @@ type transitionEffects struct {
 	markPaid bool
 	// settleCOD books the tender taken at the door or counter in treasury.
 	settleCOD bool
-	// finalize awards loyalty points and consumes the stock reservation.
+	// finalize awards loyalty points and settles the stock (settleStock).
 	finalize bool
 	// refund requests a treasury refund for a prepaid order that is being cancelled.
 	refund bool
@@ -1838,17 +1733,7 @@ func (s *OrderService) RefundOrder(ctx context.Context, req RefundOrderRequest) 
 		}
 	}
 
-	// Release inventory reservation if one exists
-	if order.ReservationID != nil && s.inventoryClient != nil {
-		tenant, tenantErr := s.repo.GetTenantByID(ctx, req.TenantID)
-		if tenantErr == nil {
-			if releaseErr := s.inventoryClient.ReleaseReservation(ctx, tenant.Slug, *order.ReservationID, "order_refunded"); releaseErr != nil {
-				s.logger.Warn("failed to release reservation on refund",
-					zap.Error(releaseErr),
-					zap.String("reservationID", order.ReservationID.String()))
-			}
-		}
-	}
+	go s.releaseOrderReservation(context.WithoutCancel(ctx), order, "order_refunded")
 
 	// Update order status
 	oldStatus := order.Status
@@ -2358,8 +2243,8 @@ func modifierLinesForCartItem(ci CartItem) []inventory.ModifierLine {
 
 // reserveStockForItems checks availability and creates an inventory reservation
 // for a set of cart items (or order items). Returns the reservation ID on success,
-// or a wrapped ErrStockNotAvailable on failure.
-func (s *OrderService) reserveStockForItems(ctx context.Context, tenantID, orderID uuid.UUID, items []CartItem, idempotencyKey string) (*uuid.UUID, error) {
+// or a wrapped ErrStockNotAvailable on failure. The hold is made in the selling outlet's warehouse.
+func (s *OrderService) reserveStockForItems(ctx context.Context, tenantID, outletID, orderID uuid.UUID, items []CartItem, idempotencyKey string) (*uuid.UUID, error) {
 	tenant, err := s.repo.GetTenantByID(ctx, tenantID)
 	if err != nil {
 		s.logger.Warn("failed to get tenant for inventory reservation, skipping", zap.Error(err))
@@ -2433,6 +2318,7 @@ func (s *OrderService) reserveStockForItems(ctx context.Context, tenantID, order
 	reserveReq := inventory.ReservationRequest{
 		TenantID:       tenantID,
 		OrderID:        resOrderID,
+		OutletID:       outletID,
 		Items:          reservationItems,
 		IdempotencyKey: idempotencyKey,
 	}
@@ -2473,7 +2359,7 @@ func (s *OrderService) reserveStockForItems(ctx context.Context, tenantID, order
 
 // reserveStockForOrderItems is a convenience wrapper that converts OrderItems
 // to the CartItem shape expected by reserveStockForItems.
-func (s *OrderService) reserveStockForOrderItems(ctx context.Context, tenantID, orderID uuid.UUID, items []CreateOrderItemInput, idempotencyKey string) (*uuid.UUID, error) {
+func (s *OrderService) reserveStockForOrderItems(ctx context.Context, tenantID, outletID, orderID uuid.UUID, items []CreateOrderItemInput, idempotencyKey string) (*uuid.UUID, error) {
 	cartItems := make([]CartItem, 0, len(items))
 	for _, it := range items {
 		if it.InventorySKU != "" {
@@ -2485,7 +2371,7 @@ func (s *OrderService) reserveStockForOrderItems(ctx context.Context, tenantID, 
 			})
 		}
 	}
-	return s.reserveStockForItems(ctx, tenantID, orderID, cartItems, idempotencyKey)
+	return s.reserveStockForItems(ctx, tenantID, outletID, orderID, cartItems, idempotencyKey)
 }
 
 // createOrderWithRetry inserts an order, regenerating the order number and retrying on a
@@ -2575,8 +2461,8 @@ func (s *OrderService) releaseOrderReservation(ctx context.Context, order *Order
 		s.logger.Error("failed to get tenant for reservation release", zap.Error(err))
 		return
 	}
-	// Same tenant injection as consumeOrderReservation: callers include NATS consumers and the
-	// payment poller, whose contexts carry no tenant.
+	// Callers include NATS consumers and the payment poller, whose contexts carry no tenant; without
+	// one inventory looks for the hold under the wrong tenant.
 	ctx = httpware.WithTenantSlug(httpware.WithTenantID(ctx, order.TenantID.String()), tenant.Slug)
 	if releaseErr := s.inventoryClient.ReleaseReservation(ctx, tenant.Slug, *order.ReservationID, reason); releaseErr != nil {
 		s.logger.Warn("failed to release inventory reservation",
@@ -2588,41 +2474,6 @@ func (s *OrderService) releaseOrderReservation(ctx context.Context, order *Order
 			zap.String("reservationID", order.ReservationID.String()),
 			zap.String("orderID", order.ID.String()),
 			zap.String("reason", reason))
-	}
-}
-
-// consumeOrderReservation consumes (finalizes) the inventory reservation for a completed order.
-func (s *OrderService) consumeOrderReservation(ctx context.Context, order *Order) {
-	if order.ReservationID == nil || s.inventoryClient == nil {
-		return
-	}
-	tenant, err := s.repo.GetTenantByID(ctx, order.TenantID)
-	if err != nil {
-		s.logger.Error("failed to get tenant for reservation consumption", zap.Error(err))
-		return
-	}
-	// Inject tenant into ctx so the inventory S2S client propagates X-Tenant-ID/Slug — this
-	// runs from NATS consumers (logistics delivery events) on a tenant-less context.Background(),
-	// which otherwise made inventory resolve the wrong tenant and the consume "not found".
-	ctx = httpware.WithTenantSlug(httpware.WithTenantID(ctx, order.TenantID.String()), tenant.Slug)
-	if consumeErr := s.inventoryClient.ConsumeReservation(ctx, tenant.Slug, *order.ReservationID); consumeErr != nil {
-		// Benign case: for recipe orders the BOM consumption (RecordConsumption, keyed by order ID)
-		// already finalizes the reservation server-side, so this call sees it already consumed. Stock
-		// is still deducted exactly once — log at info, not warn, to avoid false alarms.
-		if msg := strings.ToLower(consumeErr.Error()); strings.Contains(msg, "already consumed") || strings.Contains(msg, "not found") {
-			s.logger.Info("inventory reservation already finalized (consumed via recipe BOM consumption)",
-				zap.String("reservationID", order.ReservationID.String()),
-				zap.String("orderID", order.ID.String()))
-		} else {
-			s.logger.Warn("failed to consume inventory reservation",
-				zap.Error(consumeErr),
-				zap.String("reservationID", order.ReservationID.String()),
-				zap.String("orderID", order.ID.String()))
-		}
-	} else {
-		s.logger.Info("inventory reservation consumed",
-			zap.String("reservationID", order.ReservationID.String()),
-			zap.String("orderID", order.ID.String()))
 	}
 }
 

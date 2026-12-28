@@ -22,6 +22,7 @@ const (
 	posStreamSubjects = "pos.>"
 	posStreamMaxAge   = 72 * time.Hour
 
+	posReceivedDurable    = "ordering-pos-online-received"
 	posKDSReadyDurable    = "ordering-pos-kds-ready"
 	posCollectedDurable   = "ordering-pos-online-collected"
 	posPreparingDurable   = "ordering-pos-online-preparing"
@@ -33,6 +34,8 @@ const (
 
 // POSEventConsumer reacts to pos-api lifecycle events (published via shared-events on the "pos"
 // JetStream stream, wire envelope = event_type + payload):
+//   - pos.online_order.received  -> remember that the till has its own copy, whose sale takes the
+//     goods out of stock (settleStock)
 //   - pos.online_order.preparing -> advance the matching online order to "preparing" (kitchen
 //     started it, so the customer's tracker moves on from "confirmed")
 //   - pos.kds.order.ready        -> advance the matching online order to "ready"
@@ -68,6 +71,7 @@ func (c *POSEventConsumer) Start(ctx context.Context, js nats.JetStreamContext) 
 		durable string
 		handler func(context.Context, *sharedevents.Event) error
 	}{
+		{"pos.online_order.received", posReceivedDurable, c.handleOnlineOrderReceived},
 		{"pos.online_order.preparing", posPreparingDurable, c.handleOnlineOrderPreparing},
 		{"pos.kds.order.ready", posKDSReadyDurable, c.handleKDSOrderReady},
 		{"pos.online_order.collected", posCollectedDurable, c.handleOnlineOrderCollected},
@@ -181,6 +185,20 @@ func (c *POSEventConsumer) handleKDSOrderReady(ctx context.Context, evt *sharede
 		return fmt.Errorf("pos.kds.order.ready: advance order %s to ready: %w", orderID, err)
 	}
 	c.log.Info("order marked ready from pos.kds.order.ready", zap.String("order_id", orderID.String()))
+	return nil
+}
+
+// handleOnlineOrderReceived notes the till's copy on the order. It can arrive more than once and says
+// the same each time.
+func (c *POSEventConsumer) handleOnlineOrderReceived(ctx context.Context, evt *sharedevents.Event) error {
+	tenantID, orderID, ok := posOrderRef(evt)
+	tillOrderID, _ := evt.Payload["order_id"].(string)
+	if !ok || tillOrderID == "" {
+		return nil
+	}
+	if err := c.orderSvc.NoteTillCopy(ctx, tenantID, orderID, tillOrderID); err != nil {
+		return fmt.Errorf("pos.online_order.received: note till copy of %s: %w", orderID, err)
+	}
 	return nil
 }
 

@@ -52,9 +52,11 @@ type StockAvailability struct {
 
 // ReservationRequest represents a request to reserve stock.
 type ReservationRequest struct {
-	TenantID       uuid.UUID         `json:"tenant_id"`
-	OrderID        uuid.UUID         `json:"order_id"`
-	WarehouseID    uuid.UUID         `json:"warehouse_id,omitempty"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	OrderID  uuid.UUID `json:"order_id"`
+	// OutletID picks the selling outlet's own warehouse; without it inventory uses the tenant's
+	// default warehouse, which for a second outlet is the wrong one.
+	OutletID       uuid.UUID         `json:"outlet_id"`
 	Items          []ReservationItem `json:"items"`
 	ExpiresAt      *time.Time        `json:"expires_at,omitempty"`
 	IdempotencyKey string            `json:"idempotency_key,omitempty"`
@@ -102,42 +104,19 @@ type ReservedItem struct {
 	IsFullyReserved bool    `json:"is_fully_reserved"`
 }
 
-// RecipeResponse represents a recipe/BOM from inventory.
-type RecipeResponse struct {
-	ID          uuid.UUID          `json:"id"`
-	TenantID    uuid.UUID          `json:"tenant_id"`
-	Name        string             `json:"name"`
-	SKU         string             `json:"sku"`
-	OutputQty   float64            `json:"output_qty"`
-	Ingredients []RecipeIngredient `json:"ingredients"`
-	IsActive    bool               `json:"is_active"`
-	CreatedAt   time.Time          `json:"created_at"`
-	UpdatedAt   time.Time          `json:"updated_at"`
-}
-
-// RecipeIngredient represents an ingredient in a recipe.
-type RecipeIngredient struct {
-	ItemID uuid.UUID `json:"item_id"`
-	// inventory-api serializes the ingredient SKU/name as item_sku/item_name (not
-	// sku/name); reading the wrong tag left SKU empty, so the BOM stock-consumption
-	// path sent blank-SKU items and inventory rejected them ("item not found: sku=").
-	SKU           string  `json:"item_sku"`
-	Name          string  `json:"item_name"`
-	Quantity      float64 `json:"quantity"`
-	UnitOfMeasure string  `json:"unit_of_measure"`
-}
-
 // ConsumptionRequest represents a request to record stock consumption.
 type ConsumptionRequest struct {
 	TenantID       uuid.UUID         `json:"tenant_id"`
 	OrderID        uuid.UUID         `json:"order_id"`
-	WarehouseID    uuid.UUID         `json:"warehouse_id,omitempty"`
+	OutletID       uuid.UUID         `json:"outlet_id"` // the selling outlet, as in ReservationRequest
+	OrderNumber    string            `json:"order_number,omitempty"`
 	Items          []ConsumptionItem `json:"items"`
 	Reason         string            `json:"reason,omitempty"` // sale, waste, adjustment
 	IdempotencyKey string            `json:"idempotency_key,omitempty"`
 }
 
-// ConsumptionItem represents an item to consume.
+// ConsumptionItem is a sold item. inventory-api breaks an item with a recipe down into its
+// ingredients itself.
 type ConsumptionItem struct {
 	SKU      string  `json:"sku"`
 	Quantity float64 `json:"quantity"`
@@ -270,58 +249,13 @@ func (c *Client) CreateReservation(ctx context.Context, tenantSlug string, req R
 	return &result, nil
 }
 
-// GetReservation retrieves a reservation by ID.
-func (c *Client) GetReservation(ctx context.Context, tenantSlug string, reservationID uuid.UUID) (*ReservationResponse, error) {
-	path := fmt.Sprintf("/v1/%s/inventory/reservations/%s", tenantSlug, reservationID.String())
-
-	resp, err := c.serviceClient.Get(ctx, path, c.headers(tenantSlug, ""))
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
-	}
-
-	var result ReservationResponse
-	if err := resp.DecodeJSON(&result); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return &result, nil
-}
-
-// GetReservationByOrderID retrieves a reservation by order ID.
-func (c *Client) GetReservationByOrderID(ctx context.Context, tenantSlug string, orderID uuid.UUID) (*ReservationResponse, error) {
-	path := fmt.Sprintf("/v1/%s/inventory/reservations?order_id=%s", tenantSlug, orderID.String())
-
-	resp, err := c.serviceClient.Get(ctx, path, c.headers(tenantSlug, ""))
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
-	}
-
-	var results []ReservationResponse
-	if err := resp.DecodeJSON(&results); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	if len(results) == 0 {
-		return nil, &APIError{Code: "NOT_FOUND", Message: "reservation not found"}
-	}
-
-	return &results[0], nil
-}
-
-// ReleaseReservation releases a stock reservation.
+// ReleaseReservation releases a stock reservation. The idempotency key lets the shared client try
+// again after a lost answer; a hold that leaks keeps its goods unavailable for good.
 func (c *Client) ReleaseReservation(ctx context.Context, tenantSlug string, reservationID uuid.UUID, reason string) error {
 	path := fmt.Sprintf("/v1/%s/inventory/reservations/%s/release", tenantSlug, reservationID.String())
 	reqBody := map[string]interface{}{"reason": reason}
 
-	resp, err := c.serviceClient.Post(ctx, path, reqBody, c.headers(tenantSlug, ""))
+	resp, err := c.serviceClient.Post(ctx, path, reqBody, c.headers(tenantSlug, "ordering-release-"+reservationID.String()))
 	if err != nil {
 		return fmt.Errorf("execute request: %w", err)
 	}
@@ -333,23 +267,7 @@ func (c *Client) ReleaseReservation(ctx context.Context, tenantSlug string, rese
 	return nil
 }
 
-// ConsumeReservation converts a reservation to actual consumption.
-func (c *Client) ConsumeReservation(ctx context.Context, tenantSlug string, reservationID uuid.UUID) error {
-	path := fmt.Sprintf("/v1/%s/inventory/reservations/%s/consume", tenantSlug, reservationID.String())
-
-	resp, err := c.serviceClient.Post(ctx, path, nil, c.headers(tenantSlug, ""))
-	if err != nil {
-		return fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return c.parseError(resp)
-	}
-
-	return nil
-}
-
-// RecordConsumption records stock consumption (for direct consumption without reservation).
+// RecordConsumption takes sold goods out of stock.
 func (c *Client) RecordConsumption(ctx context.Context, tenantSlug string, req ConsumptionRequest) (*ConsumptionResponse, error) {
 	path := fmt.Sprintf("/v1/%s/inventory/consumption", tenantSlug)
 
@@ -368,52 +286,6 @@ func (c *Client) RecordConsumption(ctx context.Context, tenantSlug string, req C
 	}
 
 	return &result, nil
-}
-
-// GetRecipe retrieves a recipe/BOM by ID.
-func (c *Client) GetRecipe(ctx context.Context, tenantSlug string, recipeID uuid.UUID) (*RecipeResponse, error) {
-	path := fmt.Sprintf("/v1/%s/inventory/recipes/%s", tenantSlug, recipeID.String())
-
-	resp, err := c.serviceClient.Get(ctx, path, c.headers(tenantSlug, ""))
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
-	}
-
-	var result RecipeResponse
-	if err := resp.DecodeJSON(&result); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return &result, nil
-}
-
-// GetRecipeBySKU retrieves a recipe/BOM by SKU.
-func (c *Client) GetRecipeBySKU(ctx context.Context, tenantSlug string, sku string) (*RecipeResponse, error) {
-	path := fmt.Sprintf("/v1/%s/inventory/recipes?sku=%s", tenantSlug, url.QueryEscape(sku))
-
-	resp, err := c.serviceClient.Get(ctx, path, c.headers(tenantSlug, ""))
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, c.parseError(resp)
-	}
-
-	var results []RecipeResponse
-	if err := resp.DecodeJSON(&results); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	if len(results) == 0 {
-		return nil, &APIError{Code: "NOT_FOUND", Message: "recipe not found"}
-	}
-
-	return &results[0], nil
 }
 
 // CreateItemRequest represents a request to create an inventory item.
