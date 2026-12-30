@@ -38,10 +38,14 @@ type Cart struct {
 	UpdatedAt             time.Time  `json:"updatedAt"`
 }
 
-// CartItemModifier represents a selected modifier option on a cart item.
+// CartItemModifier represents a selected modifier option on a cart item. Kind and LineLabel are
+// copied from the catalog when the option is chosen, so the kitchen docket and the customer's
+// order keep the words the dish was sold with. Both are empty on lines from before kinds existed.
 type CartItemModifier struct {
 	GroupID         uuid.UUID `json:"group_id"`
 	GroupName       string    `json:"group_name"`
+	Kind            string    `json:"kind,omitempty"`
+	LineLabel       string    `json:"line_label,omitempty"`
 	OptionID        uuid.UUID `json:"option_id"`
 	OptionName      string    `json:"option_name"`
 	PriceAdjustment float64   `json:"price_adjustment"`

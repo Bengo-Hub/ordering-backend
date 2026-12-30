@@ -71,20 +71,14 @@ func (s *OrderService) priceItems(ctx context.Context, tenantSlug string, tenant
 		validatedModifiers := make([]CartItemModifier, 0, len(it.Modifiers))
 		modifierTotal := 0.0
 		for _, m := range it.Modifiers {
-			option := findModifierOption(item.ModifierGroups, m.GroupID, m.OptionID)
-			if option == nil {
+			choice, ok := catalogChoice(item.ModifierGroups, m.GroupID, m.OptionID)
+			if !ok {
 				s.logger.Warn("price validation: unknown modifier option, dropping",
 					zap.String("sku", it.InventorySKU), zap.String("optionId", m.OptionID.String()))
 				continue
 			}
-			validatedModifiers = append(validatedModifiers, CartItemModifier{
-				GroupID:         m.GroupID,
-				GroupName:       m.GroupName,
-				OptionID:        m.OptionID,
-				OptionName:      option.Name,
-				PriceAdjustment: option.PriceAdjustment, // server-authoritative — never the client's number
-			})
-			modifierTotal += option.PriceAdjustment
+			validatedModifiers = append(validatedModifiers, choice)
+			modifierTotal += choice.PriceAdjustment
 		}
 
 		basePrice, dealID := applyActiveDealDiscount(item, deals)
@@ -324,19 +318,28 @@ func applyActiveDealDiscount(item *catalog.MergedCatalogItem, deals []posdiscoun
 	return price, dealID
 }
 
-// findModifierOption looks up a submitted (groupID, optionID) pair against an item's real
-// modifier groups, returning nil when no match exists (deleted option, tampered id, etc.).
-func findModifierOption(groups []catalog.CatalogModifierGroup, groupID, optionID uuid.UUID) *catalog.CatalogModifierOption {
+// catalogChoice looks up a submitted (groupID, optionID) pair against an item's real modifier
+// groups and returns the choice as the catalog knows it: names, kind and price never come from the
+// client. ok is false when there is no match (deleted option, tampered id, etc.).
+func catalogChoice(groups []catalog.CatalogModifierGroup, groupID, optionID uuid.UUID) (choice CartItemModifier, ok bool) {
 	gid, oid := groupID.String(), optionID.String()
 	for _, g := range groups {
 		if g.ID != gid {
 			continue
 		}
-		for i := range g.Options {
-			if g.Options[i].ID == oid {
-				return &g.Options[i]
+		for _, o := range g.Options {
+			if o.ID == oid {
+				return CartItemModifier{
+					GroupID:         groupID,
+					GroupName:       g.Name,
+					Kind:            g.Kind,
+					LineLabel:       g.LineLabel,
+					OptionID:        optionID,
+					OptionName:      o.Name,
+					PriceAdjustment: o.PriceAdjustment,
+				}, true
 			}
 		}
 	}
-	return nil
+	return CartItemModifier{}, false
 }

@@ -1076,6 +1076,8 @@ func entCartItemToDomain(item *ent.CartItem) *CartItem {
 						if v, ok := m["group_name"].(string); ok {
 							mod.GroupName = v
 						}
+						mod.Kind, _ = m["kind"].(string)
+						mod.LineLabel, _ = m["line_label"].(string)
 						if v, ok := m["option_id"].(string); ok {
 							mod.OptionID, _ = uuid.Parse(v)
 						}

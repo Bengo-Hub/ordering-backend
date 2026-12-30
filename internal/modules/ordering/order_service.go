@@ -2208,13 +2208,17 @@ func withModifiersMetadata(metadata map[string]interface{}, modifiers []CartItem
 	}
 	snapshot := make([]map[string]interface{}, 0, len(modifiers))
 	for _, m := range modifiers {
-		snapshot = append(snapshot, map[string]interface{}{
+		entry := map[string]interface{}{
 			"group_id":         m.GroupID.String(),
 			"group_name":       m.GroupName,
 			"option_id":        m.OptionID.String(),
 			"option_name":      m.OptionName,
 			"price_adjustment": m.PriceAdjustment,
-		})
+		}
+		if m.Kind != "" {
+			entry["kind"], entry["line_label"] = m.Kind, m.LineLabel
+		}
+		snapshot = append(snapshot, entry)
 	}
 	out["modifiers"] = snapshot
 	return out

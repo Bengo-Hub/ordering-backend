@@ -1022,6 +1022,9 @@ func mergeItem(inv inventory.ItemResponse, override *ent.CatalogOverride, favSet
 			item.ModifierGroups = append(item.ModifierGroups, CatalogModifierGroup{
 				ID:            g.ID,
 				Name:          g.Name,
+				Kind:          g.Kind,
+				KindLabel:     g.KindLabel,
+				LineLabel:     g.LineLabel,
 				IsRequired:    g.IsRequired,
 				MinSelections: g.MinSelections,
 				MaxSelections: g.MaxSelections,

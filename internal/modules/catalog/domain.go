@@ -35,10 +35,14 @@ type CatalogModifierOption struct {
 
 // CatalogModifierGroup is a group of selectable modifiers for a catalog item
 // (e.g. "Pick your topping", required, choose 1-2), surfaced from inventory-api
-// unchanged so the storefront's add-to-cart modal can render checkboxes/radios.
+// unchanged so the storefront's add-to-cart modal can render checkboxes/radios. Groups arrive in
+// the order they are shown: cooking style first, then accompaniments, choices, extras and removals.
 type CatalogModifierGroup struct {
 	ID            string                  `json:"id"`
 	Name          string                  `json:"name"`
+	Kind          string                  `json:"kind,omitempty"`
+	KindLabel     string                  `json:"kind_label,omitempty"`
+	LineLabel     string                  `json:"line_label,omitempty"`
 	IsRequired    bool                    `json:"is_required"`
 	MinSelections int                     `json:"min_selections"`
 	MaxSelections int                     `json:"max_selections"`

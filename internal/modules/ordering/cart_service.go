@@ -164,16 +164,14 @@ func (s *CartService) AddItem(ctx context.Context, req AddItemRequest) (*Cart, e
 	modifiers := make([]CartItemModifier, 0, len(req.Modifiers))
 	var modifierTotal float64
 	for _, m := range req.Modifiers {
-		option := findModifierOption(catalogItem.ModifierGroups, m.GroupID, m.OptionID)
-		if option == nil {
+		choice, ok := catalogChoice(catalogItem.ModifierGroups, m.GroupID, m.OptionID)
+		if !ok {
 			s.logger.Warn("cart: unknown modifier option, dropping",
 				zap.String("sku", sku), zap.String("optionId", m.OptionID.String()))
 			continue
 		}
-		m.OptionName = option.Name
-		m.PriceAdjustment = option.PriceAdjustment
-		modifiers = append(modifiers, m)
-		modifierTotal += option.PriceAdjustment
+		modifiers = append(modifiers, choice)
+		modifierTotal += choice.PriceAdjustment
 	}
 
 	// Check if item already exists in cart (only merge if no modifiers or same modifiers)

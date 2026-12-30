@@ -325,10 +325,15 @@ type ItemModifierOptionResponse struct {
 	IsDefault       bool    `json:"is_default"`
 }
 
-// ItemModifierGroupResponse mirrors inventory-api's items.ItemModifierGroup.
+// ItemModifierGroupResponse mirrors inventory-api's items.ItemModifierGroup. Kind says what the
+// group is for (preparation, accompaniment, choice, extra, removal), KindLabel is the heading the
+// company uses for it and LineLabel the words printed in front of the chosen options.
 type ItemModifierGroupResponse struct {
 	ID            string                       `json:"id"`
 	Name          string                       `json:"name"`
+	Kind          string                       `json:"kind"`
+	KindLabel     string                       `json:"kind_label"`
+	LineLabel     string                       `json:"line_label"`
 	IsRequired    bool                         `json:"is_required"`
 	MinSelections int                          `json:"min_selections"`
 	MaxSelections int                          `json:"max_selections"`
