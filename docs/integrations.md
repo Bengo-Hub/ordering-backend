@@ -391,6 +391,8 @@ This pattern applies to ALL services (logistics, inventory, POS, notifications, 
 - An order without a till copy is deducted by ordering-backend with the plain sold items (key `ordering-consume-<order id>`), then the hold is released. inventory-api explodes the recipes. When the deduction fails, the hold stays, so the goods are not offered again.
 - Before this, both sides deducted, so every finished online order left stock twice.
 
+**Choices on a dish** (30 December 2026). The menu, the cart and the order carry the `kind` and `line_label` of each modifier group from inventory-api, next to the group and option names. The order keeps them as sold and hands them to pos-api with its items, so the kitchen docket reads the same for online and till orders. An older order without a kind shows "Group: Option". The server does not yet refuse an order with a missing required choice; the shop page checks it.
+
 **Configuration**:
 - Inventory service base URL: `INVENTORY_SERVICE_BASE_URL` (environment variable)
 
