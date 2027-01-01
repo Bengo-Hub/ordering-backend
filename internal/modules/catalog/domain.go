@@ -82,7 +82,9 @@ type MergedCatalogItem struct {
 	// add-to-cart modal), passed through unchanged from inventory-api.
 	ModifierGroups []CatalogModifierGroup `json:"modifierGroups,omitempty"`
 	Tags           []string               `json:"tags,omitempty"`
-	Metadata       map[string]any         `json:"metadata,omitempty"`
+	// Metadata is inventory's own data on the item, for use inside this service only (an order
+	// line takes a service's duration from it). It can hold costs and notes, so it is never sent.
+	Metadata map[string]any `json:"-"`
 
 	// Event fields (SERVICE type only) — sourced from inventory
 	TotalCapacity *int       `json:"totalCapacity,omitempty"`
@@ -109,12 +111,9 @@ type MergedCatalogItem struct {
 	PackagingFee      float64 `json:"packagingFee"`
 	ServiceFeePercent float64 `json:"serviceFeePercent"`
 
-	// Recipe-costing fields (sourced from inventory, added 2026-06-01)
-	CostPrice      *float64 `json:"costPrice,omitempty"`
-	SuggestedPrice *float64 `json:"suggestedPrice,omitempty"`
-	SellingPrice   *float64 `json:"sellingPrice,omitempty"`
-	FoodCostPct    *float64 `json:"foodCostPct,omitempty"`
-	FoodCostStatus string   `json:"foodCostStatus,omitempty"` // "OK - healthy" | "OK - above target FC%" | "LOSS"
+	// SellingPrice is the list price in inventory. The buying cost, the suggested price and
+	// the food cost stay out of this type: the catalog is public, so anybody can read what it sends.
+	SellingPrice *float64 `json:"sellingPrice,omitempty"`
 
 	// Tax — enriched by inventory-api from treasury-api (source of truth)
 	TaxCodeID    string   `json:"taxCodeId,omitempty"`

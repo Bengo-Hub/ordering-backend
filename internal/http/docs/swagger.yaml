@@ -44,6 +44,12 @@ definitions:
         type: string
       is_required:
         type: boolean
+      kind:
+        type: string
+      kind_label:
+        type: string
+      line_label:
+        type: string
       max_selections:
         type: integer
       min_selections:
@@ -118,9 +124,6 @@ definitions:
       condition:
         description: NEW | REFURBISHED | USED | OPEN_BOX
         type: string
-      costPrice:
-        description: Recipe-costing fields (sourced from inventory, added 2026-06-01)
-        type: number
       createdAt:
         description: Timestamps (from override)
         type: string
@@ -137,11 +140,6 @@ definitions:
       eventStartAt:
         type: string
       eventVenue:
-        type: string
-      foodCostPct:
-        type: number
-      foodCostStatus:
-        description: '"OK - healthy" | "OK - above target FC%" | "LOSS"'
         type: string
       hasVariants:
         type: boolean
@@ -168,9 +166,6 @@ definitions:
       manufacturer:
         description: retail/pharmacy
         type: string
-      metadata:
-        additionalProperties: {}
-        type: object
       model:
         description: retail only
         type: string
@@ -197,14 +192,15 @@ definitions:
       priceTo:
         type: number
       sellingPrice:
+        description: |-
+          SellingPrice is the list price in inventory. The buying cost, the suggested price and
+          the food cost stay out of this type: the catalog is public, so anybody can read what it sends.
         type: number
       serviceFeePercent:
         type: number
       sku:
         description: Inventory fields
         type: string
-      suggestedPrice:
-        type: number
       tags:
         items:
           type: string
@@ -1257,6 +1253,10 @@ definitions:
       group_id:
         type: string
       group_name:
+        type: string
+      kind:
+        type: string
+      line_label:
         type: string
       option_id:
         type: string

@@ -4892,6 +4892,15 @@ const docTemplate = `{
                 "is_required": {
                     "type": "boolean"
                 },
+                "kind": {
+                    "type": "string"
+                },
+                "kind_label": {
+                    "type": "string"
+                },
+                "line_label": {
+                    "type": "string"
+                },
                 "max_selections": {
                     "type": "integer"
                 },
@@ -4995,10 +5004,6 @@ const docTemplate = `{
                     "description": "NEW | REFURBISHED | USED | OPEN_BOX",
                     "type": "string"
                 },
-                "costPrice": {
-                    "description": "Recipe-costing fields (sourced from inventory, added 2026-06-01)",
-                    "type": "number"
-                },
                 "createdAt": {
                     "description": "Timestamps (from override)",
                     "type": "string"
@@ -5022,13 +5027,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "eventVenue": {
-                    "type": "string"
-                },
-                "foodCostPct": {
-                    "type": "number"
-                },
-                "foodCostStatus": {
-                    "description": "\"OK - healthy\" | \"OK - above target FC%\" | \"LOSS\"",
                     "type": "string"
                 },
                 "hasVariants": {
@@ -5064,10 +5062,6 @@ const docTemplate = `{
                     "description": "retail/pharmacy",
                     "type": "string"
                 },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
                 "model": {
                     "description": "retail only",
                     "type": "string"
@@ -5099,6 +5093,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "sellingPrice": {
+                    "description": "SellingPrice is the list price in inventory. The buying cost, the suggested price and\nthe food cost stay out of this type: the catalog is public, so anybody can read what it sends.",
                     "type": "number"
                 },
                 "serviceFeePercent": {
@@ -5107,9 +5102,6 @@ const docTemplate = `{
                 "sku": {
                     "description": "Inventory fields",
                     "type": "string"
-                },
-                "suggestedPrice": {
-                    "type": "number"
                 },
                 "tags": {
                     "type": "array",
@@ -6576,6 +6568,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "group_name": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "line_label": {
                     "type": "string"
                 },
                 "option_id": {

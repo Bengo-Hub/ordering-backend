@@ -487,10 +487,8 @@ func resolveVariantItem(parent MergedCatalogItem, inv inventory.ItemResponse, pa
 		price = parent.BasePrice
 	}
 	item.BasePrice = price
-	// The parent's costing and tax amounts were computed for the parent's price, not this one.
-	item.CostPrice, item.SuggestedPrice, item.SellingPrice, item.FoodCostPct = nil, nil, nil, nil
-	item.FoodCostStatus = ""
-	item.NetPrice, item.TaxAmount = nil, nil
+	// The parent's list price and tax amounts were computed for the parent's price, not this one.
+	item.SellingPrice, item.NetPrice, item.TaxAmount = nil, nil, nil
 
 	available := inv.IsActive && !inv.NotForSale && v.IsActive &&
 		(parentOverride == nil || parentOverride.IsAvailable)
@@ -1033,12 +1031,7 @@ func mergeItem(inv inventory.ItemResponse, override *ent.CatalogOverride, favSet
 		}
 	}
 
-	// Propagate new costing fields from inventory.
-	item.CostPrice = inv.CostPrice
-	item.SuggestedPrice = inv.SuggestedPrice
 	item.SellingPrice = inv.SellingPrice
-	item.FoodCostPct = inv.FoodCostPct
-	item.FoodCostStatus = inv.FoodCostStatus
 	// Tax (enriched by inventory-api from treasury-api).
 	item.TaxCodeID = inv.TaxCodeID
 	item.TaxInclusive = inv.TaxInclusive
