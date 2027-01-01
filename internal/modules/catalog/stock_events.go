@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	sharedevents "github.com/Bengo-Hub/shared-events"
@@ -306,6 +307,11 @@ func (h *StockEventHandler) handleItemUpdated(ctx context.Context, evt *sharedev
 
 	sku, _ := evt.Payload["sku"].(string)
 	if sku == "" {
+		// A change to the choices on an item carries only {item_id, reason}. The choices are read
+		// from inventory with the menu, so there is nothing to store.
+		if reason, _ := evt.Payload["reason"].(string); strings.HasPrefix(reason, "modifier_") {
+			return nil
+		}
 		return fmt.Errorf("no sku in item-updated event payload")
 	}
 
